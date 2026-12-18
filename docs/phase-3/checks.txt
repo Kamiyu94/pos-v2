@@ -1,0 +1,32 @@
+3.14.6 (main, Jun 10 2026, 10:03:53) [Clang 21.0.0 (clang-2100.0.123.102)] SQLite 3.53.3
+v24.16.0
+ruff 0.17.8
+All checks passed!
+21 files already formatted
+node --check pos_v2/static/app.js OK
+node --check pos_v2/static/outbox.js OK
+node --check pos_v2/static/sw.js OK
+node --check pos_v2/static/updates.js OK
+node --check pos_v2/static/views.js OK
+docs/pos/v1.3/contracts/command.schema.json: OK
+docs/pos/v1.3/contracts/csv-layouts.json: OK
+docs/pos/v1.3/contracts/data.schema.json: OK
+docs/pos/v1.3/contracts/event.schema.json: OK
+docs/pos/v1.3/contracts/manifest.schema.json: OK
+docs/pos/v1.3/contracts/openapi.json: OK
+docs/pos/v1.3/contracts/promotion.schema.json: OK
+docs/pos/v1.3/contracts/receipt.schema.json: OK
+docs/pos/v1.3/contracts/response.schema.json: OK
+pos_v2/command-1.1.schema.json: OK
+pos_v2/event-1.1.schema.json: OK
+pos_v2/contracts.py: OK
+pos_v2/exchange.py: OK
+../peiding/menu.py: OK
+../peiding/pos_package.py: OK
+../peiding/db.py: OK
+../peiding/backoffice.py: OK
+../output/pos-delivery-094-r2-winfix2-20261218/repo/source/peiding_pos/exporter.py: OK
+../output/pos-delivery-094-r2-winfix2-20261218/repo/source/peiding_pos/erp_adapter.py: OK
+../output/pos-delivery-094-r2-winfix2-20261218/repo/source/peiding_pos/posting.py: OK
+../output/pos-delivery-094-r2-winfix2-20261218/repo/source/peiding_pos/pricing.py: OK
+../output/pos-delivery-094-r2-winfix2-20261218/repo/source/peiding_pos/domain.py: OK

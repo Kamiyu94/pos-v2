@@ -1,0 +1,559 @@
+[
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "draft_save",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065",
+      "items": [],
+      "payment_method": "cash"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "quote",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "confirm_payment",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065",
+      "quote_id": "00000000-0000-0000-0000-000000000065",
+      "payment_method": "cash",
+      "tendered_minor": null,
+      "bank_suffix": null,
+      "bank_observed_at": null,
+      "bank_verified": false
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "revise_order",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065",
+      "items": [],
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "refund_quote",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065",
+      "item_ids": [],
+      "reason_kind": "customer",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "approve_refund",
+    "payload": {
+      "refund_quote_id": "00000000-0000-0000-0000-000000000065",
+      "supervisor_assertion_id": "00000000-0000-0000-0000-000000000065",
+      "approved_remaining_due_minor": null,
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "deliver_refund",
+    "payload": {
+      "refund_id": "00000000-0000-0000-0000-000000000065",
+      "custody_shift_id": "00000000-0000-0000-0000-000000000065",
+      "actually_delivered": true
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "resolve_refund",
+    "payload": {
+      "refund_id": "00000000-0000-0000-0000-000000000065",
+      "outcome": "already_delivered",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "kitchen_ack",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065",
+      "order_revision": 1,
+      "item_versions": []
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "item_transition",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065",
+      "item_id": "00000000-0000-0000-0000-000000000065",
+      "content_revision": 1,
+      "target": "started",
+      "checked": false,
+      "reason": null
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "handover",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065",
+      "checked": true
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "availability",
+    "payload": {
+      "ingredient_id": null,
+      "sku_id": null,
+      "unavailable": false
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "open_shift",
+    "payload": {
+      "shift_id": "00000000-0000-0000-0000-000000000065",
+      "kind": "sales",
+      "count": {
+        "count_id": "00000000-0000-0000-0000-000000000065",
+        "denominations": [],
+        "total_minor": 0,
+        "phase": "opening",
+        "previous_count_id": null
+      }
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "cash_count",
+    "payload": {
+      "count_id": "00000000-0000-0000-0000-000000000065",
+      "denominations": [],
+      "total_minor": 0,
+      "phase": "opening",
+      "previous_count_id": null
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "close_day",
+    "payload": {
+      "closing_id": "00000000-0000-0000-0000-000000000065",
+      "mode": "normal",
+      "count_id": "00000000-0000-0000-0000-000000000065",
+      "retained_minor": 0,
+      "withdrawn_minor": 0,
+      "reserve_minor": 0,
+      "exceptions": [],
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "export",
+    "payload": {
+      "package_type": "provisional",
+      "from_exclusive": 0,
+      "to_inclusive": null
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "import_receipt",
+    "payload": {
+      "receipt_file_id": "00000000-0000-0000-0000-000000000065"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "backup",
+    "payload": {
+      "target": "local",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "begin_maintenance",
+    "payload": {
+      "scope": [],
+      "expires_at": "2026-10-23T04:00:00Z",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "expense",
+    "payload": {
+      "expense_id": "00000000-0000-0000-0000-000000000065",
+      "category": "ingredient_purchase",
+      "movement": {
+        "amount_minor": 0,
+        "account": "cash",
+        "direction": "in",
+        "custody_shift_id": null,
+        "purpose": "sale"
+      },
+      "purpose": "測試資料",
+      "counterparty": null,
+      "attachment_hashes": [],
+      "no_receipt_reason": null,
+      "inventory_receipt_id": null
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "cash_move",
+    "payload": {
+      "movement_id": "00000000-0000-0000-0000-000000000065",
+      "from_account": "drawer",
+      "to_account": "drawer",
+      "amount_minor": 0,
+      "purpose": "capital",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "consumption",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065",
+      "item_id": "00000000-0000-0000-0000-000000000065",
+      "consumption_id": "00000000-0000-0000-0000-000000000065",
+      "kind": "normal",
+      "facts": [],
+      "prior_consumption_id": null,
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "remedy",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065",
+      "remedy_id": "00000000-0000-0000-0000-000000000065",
+      "kind": "missing_ingredient",
+      "item_ids": [],
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "catalog_publish",
+    "payload": {
+      "catalog_version_id": "00000000-0000-0000-0000-000000000065",
+      "effective_at": "2026-10-23T04:00:00Z",
+      "supersedes_version_id": null,
+      "items": []
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "campaign_publish",
+    "payload": {
+      "campaign_document": {
+        "schema_version": "peiding-pos-rule/1.0",
+        "campaign_id": "00000000-0000-0000-0000-000000000065",
+        "version_id": "00000000-0000-0000-0000-000000000065",
+        "engine_version": "pos-price/1.0",
+        "effective_from": "2026-10-23T04:00:00Z",
+        "effective_until": "2026-10-23T04:00:00Z",
+        "weekdays": [
+          0
+        ],
+        "time_start": "11:00",
+        "time_end": "11:00",
+        "rules": [
+          {
+            "rule_id": "00000000-0000-0000-0000-000000000065",
+            "group_id": "00000000-0000-0000-0000-000000000065",
+            "kind": "discount_percent",
+            "eligible_sku_ids": [],
+            "excluded_sku_ids": [],
+            "max_applications_per_order": 1,
+            "include_paid_modifiers": false,
+            "params": {
+              "pay_basis_points": 0
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "campaign_stop",
+    "payload": {
+      "campaign_id": "00000000-0000-0000-0000-000000000065",
+      "version_id": "00000000-0000-0000-0000-000000000065",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "calendar_save",
+    "payload": {
+      "calendar_version_id": "00000000-0000-0000-0000-000000000065",
+      "business_dates": []
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "user_save",
+    "payload": {
+      "user_id": "00000000-0000-0000-0000-000000000065",
+      "username": "測試資料",
+      "display_name": "測試資料",
+      "role": "owner",
+      "active": false
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "permission_save",
+    "payload": {
+      "user_id": "00000000-0000-0000-0000-000000000065",
+      "permission": "測試資料",
+      "allowed": false,
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "device_enroll",
+    "payload": {
+      "ticket_id": "00000000-0000-0000-0000-000000000065",
+      "ticket_verifier": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "device_id": "00000000-0000-0000-0000-000000000065",
+      "public_key_jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "測試資料",
+        "y": "測試資料"
+      },
+      "proof_base64": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "device_revoke",
+    "payload": {
+      "device_id": "00000000-0000-0000-0000-000000000065",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "close_shift",
+    "payload": {
+      "shift_id": "00000000-0000-0000-0000-000000000065",
+      "count_id": "00000000-0000-0000-0000-000000000065",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "resolve_difference",
+    "payload": {
+      "difference_id": "00000000-0000-0000-0000-000000000065",
+      "resolution": "unknown_after_check",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "reserve_move",
+    "payload": {
+      "reserve_movement_id": "00000000-0000-0000-0000-000000000065",
+      "difference_id": null,
+      "direction": "in",
+      "amount_minor": 0,
+      "purpose": "retain_over",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "cash_exchange",
+    "payload": {
+      "exchange_id": "00000000-0000-0000-0000-000000000065",
+      "before_denominations": [],
+      "after_denominations": [],
+      "total_minor": 0
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "handover_reopen",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065",
+      "original_handover_event_id": "00000000-0000-0000-0000-000000000065",
+      "actually_uncollected": true,
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "remedy_complete",
+    "payload": {
+      "order_id": "00000000-0000-0000-0000-000000000065",
+      "remedy_id": "00000000-0000-0000-0000-000000000065",
+      "consumption_ids": [],
+      "checked": true
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "paper_backfill",
+    "payload": {
+      "paper_number": "測試資料",
+      "order": {
+        "order_id": "00000000-0000-0000-0000-000000000065",
+        "business_date": "2026-10-23",
+        "pickup_number": "測試資料",
+        "revision": 1,
+        "state": "draft",
+        "payment_method": "cash",
+        "gross_minor": 0,
+        "discount_minor": 0,
+        "due_minor": 0,
+        "campaign_version_id": null,
+        "items": [],
+        "payment_state": "unconfirmed",
+        "handover_state": "unready",
+        "sync_state": "local",
+        "received_minor": 0,
+        "refund_reserved_minor": 0,
+        "refund_delivered_minor": 0
+      },
+      "original_occurred_at": "2026-10-23T04:00:00Z",
+      "estimated": false,
+      "already_paid": false,
+      "already_handed_over": false,
+      "original_price_evidence": "測試資料",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "reopen_closing",
+    "payload": {
+      "closing_id": "00000000-0000-0000-0000-000000000065",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "maintenance_revoke",
+    "payload": {
+      "grant_id": "00000000-0000-0000-0000-000000000065",
+      "reason": "測試資料"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "restore_preview",
+    "payload": {
+      "backup_file_id": "00000000-0000-0000-0000-000000000065",
+      "key_file_id": "00000000-0000-0000-0000-000000000065"
+    }
+  },
+  {
+    "command_id": "00000000-0000-0000-0000-000000000065",
+    "entity_id": "00000000-0000-0000-0000-000000000065",
+    "expected_revision": 0,
+    "action": "restore_commit",
+    "payload": {
+      "preview_id": "00000000-0000-0000-0000-000000000065",
+      "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+      "reason": "測試資料"
+    }
+  }
+]

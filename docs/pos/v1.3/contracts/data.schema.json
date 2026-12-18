@@ -1,0 +1,1054 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "peiding-pos-erp/1.0"
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:peiding:pos:event:1.0"
+      },
+      "maxItems": 20000
+    },
+    "master_refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "sku",
+              "ingredient",
+              "sauce",
+              "addon",
+              "campaign"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 16
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "source_id",
+          "version_id",
+          "kind",
+          "name",
+          "unit"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 5000
+    },
+    "campaign_snapshots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rules": {
+            "$ref": "urn:peiding:pos:promotion:1.0"
+          }
+        },
+        "required": [
+          "version_id",
+          "rules"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 1000
+    },
+    "order_snapshots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/order"
+      },
+      "maxItems": 5000
+    },
+    "closing_snapshots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/closing"
+      },
+      "maxItems": 366
+    }
+  },
+  "required": [
+    "schema_version",
+    "events",
+    "master_refs",
+    "campaign_snapshots",
+    "order_snapshots",
+    "closing_snapshots"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:peiding:pos:data:1.0",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "money": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000000
+    },
+    "yuan": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000000,
+      "multipleOf": 100
+    },
+    "quantity": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$",
+      "maxLength": 24
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "amount": {
+      "type": "object",
+      "properties": {
+        "amount_minor": {
+          "$ref": "#/$defs/money"
+        },
+        "account": {
+          "enum": [
+            "cash",
+            "bank",
+            "other"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "in",
+            "out"
+          ]
+        },
+        "custody_shift_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "purpose": {
+          "enum": [
+            "sale",
+            "refund",
+            "expense",
+            "capital",
+            "closing_withdrawal",
+            "difference_reserve",
+            "transfer"
+          ]
+        }
+      },
+      "required": [
+        "amount_minor",
+        "account",
+        "direction",
+        "custody_shift_id",
+        "purpose"
+      ],
+      "additionalProperties": false
+    },
+    "quantity_fact": {
+      "type": "object",
+      "properties": {
+        "ingredient_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "kind": {
+          "enum": [
+            "measured",
+            "range",
+            "theoretical",
+            "unknown"
+          ]
+        },
+        "minimum": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$",
+              "maxLength": 24
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maximum": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$",
+              "maxLength": 24
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actual": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$",
+              "maxLength": 24
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "basis": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "ingredient_id",
+        "unit",
+        "kind",
+        "minimum",
+        "maximum",
+        "actual",
+        "basis"
+      ],
+      "additionalProperties": false
+    },
+    "addon": {
+      "type": "object",
+      "properties": {
+        "addon_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "version_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "unit_price_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        }
+      },
+      "required": [
+        "addon_id",
+        "version_id",
+        "name",
+        "count",
+        "unit_price_minor"
+      ],
+      "additionalProperties": false
+    },
+    "sauce": {
+      "type": "object",
+      "properties": {
+        "sauce_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "level": {
+          "enum": [
+            "none",
+            "less",
+            "normal",
+            "extra"
+          ]
+        }
+      },
+      "required": [
+        "sauce_id",
+        "level"
+      ],
+      "additionalProperties": false
+    },
+    "item": {
+      "type": "object",
+      "properties": {
+        "item_instance_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "sku_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "catalog_version_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "size": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "base_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "addons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/addon"
+          },
+          "maxItems": 20
+        },
+        "sauces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sauce"
+          },
+          "maxItems": 30
+        },
+        "operating_quantities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quantity_fact"
+          },
+          "maxItems": 40
+        },
+        "consent_substitution": {
+          "type": "boolean"
+        },
+        "substitution_from": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "substitution_to": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "discount_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "due_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "gift": {
+          "type": "boolean"
+        },
+        "content_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "route": {
+          "enum": [
+            "kitchen",
+            "cashier_drink"
+          ]
+        },
+        "preparation_state": {
+          "enum": [
+            "unsent",
+            "queued",
+            "acknowledged",
+            "started",
+            "paused",
+            "completed",
+            "cancelled"
+          ]
+        },
+        "received_revision": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "promotion_selection": {
+          "enum": [
+            "none",
+            "gift",
+            "offer"
+          ]
+        }
+      },
+      "required": [
+        "item_instance_id",
+        "position",
+        "sku_id",
+        "catalog_version_id",
+        "name",
+        "size",
+        "base_minor",
+        "addons",
+        "sauces",
+        "operating_quantities",
+        "consent_substitution",
+        "substitution_from",
+        "substitution_to",
+        "note",
+        "discount_minor",
+        "due_minor",
+        "gift",
+        "content_revision",
+        "route",
+        "preparation_state",
+        "received_revision",
+        "cancelled",
+        "promotion_selection"
+      ],
+      "additionalProperties": false
+    },
+    "catalog_entry": {
+      "type": "object",
+      "properties": {
+        "sku_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "product_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "category_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "version_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "size": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "route": {
+          "enum": [
+            "kitchen",
+            "cashier_drink"
+          ]
+        },
+        "price_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "effective_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "operating_quantities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quantity_fact"
+          },
+          "maxItems": 40
+        },
+        "sauces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sauce"
+          },
+          "maxItems": 30
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sku_id",
+        "product_id",
+        "category_id",
+        "version_id",
+        "name",
+        "size",
+        "route",
+        "price_minor",
+        "effective_at",
+        "operating_quantities",
+        "sauces",
+        "active"
+      ],
+      "additionalProperties": false
+    },
+    "order": {
+      "type": "object",
+      "properties": {
+        "order_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "business_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "pickup_number": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "state": {
+          "enum": [
+            "draft",
+            "pending_payment",
+            "placed",
+            "paid_exception",
+            "part_cancelled",
+            "cancelled",
+            "closed"
+          ]
+        },
+        "payment_method": {
+          "enum": [
+            "cash",
+            "bank"
+          ]
+        },
+        "gross_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "discount_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "due_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "campaign_version_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          },
+          "maxItems": 200
+        },
+        "payment_state": {
+          "enum": [
+            "unconfirmed",
+            "pending_bank",
+            "confirmed",
+            "paid_exception"
+          ]
+        },
+        "handover_state": {
+          "enum": [
+            "unready",
+            "ready",
+            "handed_over",
+            "uncertain"
+          ]
+        },
+        "sync_state": {
+          "enum": [
+            "local",
+            "pending",
+            "synced",
+            "quarantined"
+          ]
+        },
+        "received_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "refund_reserved_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "refund_delivered_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        }
+      },
+      "required": [
+        "order_id",
+        "business_date",
+        "pickup_number",
+        "revision",
+        "state",
+        "payment_method",
+        "gross_minor",
+        "discount_minor",
+        "due_minor",
+        "campaign_version_id",
+        "items",
+        "payment_state",
+        "handover_state",
+        "sync_state",
+        "received_minor",
+        "refund_reserved_minor",
+        "refund_delivered_minor"
+      ],
+      "additionalProperties": false
+    },
+    "calculation": {
+      "type": "object",
+      "properties": {
+        "confirmed_receipts_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "delivered_refunds_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "reserved_refunds_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "prior_due_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "remaining_due_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "refund_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "extra_due_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "campaign_version_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason_kind": {
+          "enum": [
+            "customer",
+            "store"
+          ]
+        },
+        "decision_note": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "confirmed_receipts_minor",
+        "delivered_refunds_minor",
+        "reserved_refunds_minor",
+        "prior_due_minor",
+        "remaining_due_minor",
+        "refund_minor",
+        "extra_due_minor",
+        "campaign_version_id",
+        "reason_kind",
+        "decision_note"
+      ],
+      "additionalProperties": false
+    },
+    "denomination": {
+      "type": "object",
+      "properties": {
+        "denomination_minor": {
+          "enum": [
+            100,
+            500,
+            1000,
+            5000,
+            10000,
+            20000,
+            50000,
+            100000,
+            200000
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "denomination_minor",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "count": {
+      "type": "object",
+      "properties": {
+        "count_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "denominations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/denomination"
+          },
+          "maxItems": 9
+        },
+        "total_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "phase": {
+          "enum": [
+            "opening",
+            "handover",
+            "closing",
+            "recount"
+          ]
+        },
+        "previous_count_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "count_id",
+        "denominations",
+        "total_minor",
+        "phase",
+        "previous_count_id"
+      ],
+      "additionalProperties": false
+    },
+    "exception": {
+      "type": "object",
+      "properties": {
+        "exception_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "enum": [
+            "uncollected",
+            "bank_pending",
+            "refund_uncertain",
+            "unsynced",
+            "device_missing",
+            "cash_difference",
+            "other"
+          ]
+        },
+        "entity_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "amount_minor": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "responsible_actor_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "due_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "resolved": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "exception_id",
+        "kind",
+        "entity_id",
+        "amount_minor",
+        "responsible_actor_id",
+        "due_at",
+        "reason",
+        "resolved"
+      ],
+      "additionalProperties": false
+    },
+    "closing": {
+      "type": "object",
+      "properties": {
+        "closing_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "status": {
+          "enum": [
+            "normal",
+            "exception",
+            "corrected"
+          ]
+        },
+        "opening_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "expected_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "actual_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "difference_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "retained_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "withdrawn_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "reserve_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "exceptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/exception"
+          },
+          "maxItems": 1000
+        },
+        "supersedes_closing_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "closing_id",
+        "version",
+        "status",
+        "opening_minor",
+        "expected_minor",
+        "actual_minor",
+        "difference_minor",
+        "retained_minor",
+        "withdrawn_minor",
+        "reserve_minor",
+        "count",
+        "exceptions",
+        "supersedes_closing_id"
+      ],
+      "additionalProperties": false
+    },
+    "effects": {
+      "type": "object",
+      "properties": {
+        "revenue_delta_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "cash_delta_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "bank_delta_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "refund_payable_delta_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "inventory": {
+          "enum": [
+            "none",
+            "pending",
+            "measured",
+            "theoretical",
+            "historical_only"
+          ]
+        }
+      },
+      "required": [
+        "revenue_delta_minor",
+        "cash_delta_minor",
+        "bank_delta_minor",
+        "refund_payable_delta_minor",
+        "inventory"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

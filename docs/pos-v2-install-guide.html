@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>沛鼎 POS v2 — 完整安裝手冊（Mac 打包 → Windows 主機 → Android 平板）</title>
+<style>
+  :root {
+    --bg: #F8FAFC;
+    --card: #FFFFFF;
+    --ink: #0F172A;
+    --muted: #475569;
+    --border: #E2E8F0;
+    --brand: #0369A1;
+    --brand-soft: #E0F2FE;
+    --brand-dark: #0C4A6E;
+    --ok: #15803D;
+    --ok-bg: #DCFCE7;
+    --warn: #B45309;
+    --warn-bg: #FEF3C7;
+    --danger: #B91C1C;
+    --danger-bg: #FEE2E2;
+    --code-bg: #0F172A;
+    --code-fg: #E2E8F0;
+    --radius: 14px;
+    --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+    line-height: 1.65;
+    font-size: 15.5px;
+  }
+  code:not(pre code) {
+    background: #F1F5F9;
+    color: #0369A1;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.9em;
+  }
+
+  /* Sticky Topbar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 20px;
+  }
+  .topbar-inner {
+    max-width: 1040px;
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .prog-wrap {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1;
+    min-width: 240px;
+  }
+  .prog-text { font-weight: 700; font-size: 14.5px; white-space: nowrap; }
+  .prog-bar {
+    flex: 1;
+    max-width: 240px;
+    height: 10px;
+    background: #E2E8F0;
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .prog-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #0284C7, #15803D);
+    transition: width 0.25s ease;
+  }
+  .btn {
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--ink);
+    padding: 7px 14px;
+    border-radius: 9px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn:hover { background: #F1F5F9; }
+
+  .container {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 26px 20px 80px;
+  }
+
+  /* Hero & Dynamic Config */
+  .hero {
+    background: linear-gradient(135deg, #F0F9FF 0%, #FFFFFF 60%, #E0F2FE 100%);
+    border: 1px solid #BAE6FD;
+    border-radius: 20px;
+    padding: 26px 28px;
+    margin-bottom: 24px;
+    box-shadow: var(--shadow);
+  }
+  .hero-badge {
+    display: inline-block;
+    background: var(--brand-soft);
+    color: var(--brand-dark);
+    font-weight: 700;
+    font-size: 13px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    margin-bottom: 8px;
+  }
+  .hero h1 { margin: 0 0 8px; font-size: 27px; line-height: 1.3; }
+  .hero p { margin: 0; color: var(--muted); max-width: 800px; }
+
+  .config-box {
+    margin-top: 18px;
+    background: #fff;
+    border: 1px solid #BAE6FD;
+    border-radius: 12px;
+    padding: 16px 18px;
+  }
+  .config-title {
+    font-weight: 700;
+    font-size: 14.5px;
+    color: var(--brand-dark);
+    margin: 0 0 10px;
+  }
+  .config-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+  }
+  .field label {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .field input {
+    width: 100%;
+    padding: 8px 11px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 14px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  /* Jump nav */
+  .jump-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 26px;
+  }
+  .nav-pill {
+    text-decoration: none;
+    background: #fff;
+    border: 1px solid var(--border);
+    color: var(--ink);
+    padding: 7px 14px;
+    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .nav-pill:hover { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+
+  /* Phase sections */
+  .phase {
+    margin-bottom: 36px;
+    scroll-margin-top: 84px;
+  }
+  .phase-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .phase-tag {
+    background: var(--brand);
+    color: #fff;
+    font-weight: 700;
+    font-size: 13px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    white-space: nowrap;
+    margin-top: 4px;
+  }
+  .phase-tag.mac { background: #4F46E5; }
+  .phase-tag.win { background: #0369A1; }
+  .phase-tag.and { background: #15803D; }
+  .phase-tag.faq { background: #B45309; }
+  .phase-head h2 { margin: 0 0 3px; font-size: 21px; }
+  .phase-head p { margin: 0; color: var(--muted); font-size: 14.5px; }
+
+  /* Step card */
+  .step-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-left: 5px solid #CBD5E1;
+    border-radius: var(--radius);
+    padding: 18px 22px;
+    margin-bottom: 14px;
+    box-shadow: var(--shadow);
+  }
+  .step-card.done { border-left-color: var(--ok); }
+  .step-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  .step-check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 17px;
+  }
+  .step-check input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    accent-color: var(--ok);
+    cursor: pointer;
+  }
+  .env-badge {
+    font-size: 12.5px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #F1F5F9;
+    color: #334155;
+    white-space: nowrap;
+  }
+  .step-card p { margin: 6px 0 10px; }
+  .step-card ol, .step-card ul { margin: 6px 0 10px; padding-left: 22px; }
+  .step-card li { margin-bottom: 5px; }
+
+  /* Code block with Copy */
+  .code-wrap {
+    position: relative;
+    margin: 10px 0 12px;
+  }
+  .code-wrap pre {
+    margin: 0;
+    background: var(--code-bg);
+    color: var(--code-fg);
+    padding: 14px 16px;
+    padding-right: 92px;
+    border-radius: 10px;
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  .copy-btn {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    border: 1px solid #334155;
+    background: #1E293B;
+    color: #F8FAFC;
+    padding: 5px 11px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: #334155; }
+  .copy-btn.copied { background: var(--ok); border-color: var(--ok); }
+
+  /* Callouts */
+  .callout {
+    border-radius: 10px;
+    padding: 12px 15px;
+    font-size: 14.5px;
+    margin: 10px 0;
+  }
+  .callout.warn { background: var(--warn-bg); border: 1px solid #FDE68A; color: #78350F; }
+  .callout.danger { background: var(--danger-bg); border: 1px solid #FECACA; color: #7F1D1D; }
+  .callout.ok { background: var(--ok-bg); border: 1px solid #BBF7D0; color: #14532D; }
+
+  /* Folder tree */
+  .tree {
+    background: #F8FAFC;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13.5px;
+    white-space: pre;
+    overflow-x: auto;
+    line-height: 1.5;
+  }
+
+  /* Table */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0;
+    font-size: 14.5px;
+  }
+  th, td {
+    border: 1px solid var(--border);
+    padding: 9px 12px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background: #F1F5F9; font-weight: 700; }
+
+  @media print {
+    .topbar, .jump-nav, .copy-btn { display: none !important; }
+    body { background: #fff; font-size: 13px; }
+    .step-card { break-inside: avoid; box-shadow: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="prog-wrap">
+      <span class="prog-text" id="progText">安裝進度：0 / 12 步（0%）</span>
+      <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button type="button" class="btn" onclick="window.print()">🖨️ 列印 / 存 PDF</button>
+      <button type="button" class="btn" id="resetBtn">↺ 重設勾選</button>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <section class="hero">
+    <span class="hero-badge">沛鼎 POS v2 · 隔離測試版（TEST）安裝手冊</span>
+    <h1>從零安裝到可營業試跑（一步一步照貼就行）</h1>
+    <p>這份手冊專門給負責幫 Emily 裝機的維護人員使用。全程拆成<strong>「你的 Mac 打包 → Windows 筆電安裝 → 兩台 Android 平板連線」</strong>三個階段，約 30 分鐘完成。下方的 IP 與資料夾改完後，整份文件裡的所有指令會自動同步更新，直接按「複製」貼上即可。</p>
+
+    <div class="config-box">
+      <div class="config-title">⚙️ 先填這三格，底下所有指令會自動幫你代換好：</div>
+      <div class="config-grid">
+        <div class="field">
+          <label for="cfgIp">Windows 筆電的固定區網 IP</label>
+          <input id="cfgIp" type="text" value="192.168.50.10">
+        </div>
+        <div class="field">
+          <label for="cfgDir">Windows 安裝資料夾（不要有空格或雲端同步）</label>
+          <input id="cfgDir" type="text" value="C:\PeiDingTest">
+        </div>
+        <div class="field">
+          <label for="cfgUsb">隨身碟在 Windows 的磁碟代號</label>
+          <input id="cfgUsb" type="text" value="D:\PosInstall">
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <nav class="jump-nav">
+    <a class="nav-pill" href="#phase-1">階段 1：Mac 打包與準備隨身碟</a>
+    <a class="nav-pill" href="#phase-2">階段 2：Windows 筆電準備</a>
+    <a class="nav-pill" href="#phase-3">階段 3：初始化帳本與建桌面捷徑</a>
+    <a class="nav-pill" href="#phase-4">階段 4：兩台 Android 平板設定</a>
+    <a class="nav-pill" href="#phase-5">階段 5：常見問題與未來更新</a>
+  </nav>
+
+  <!-- PHASE 1 -->
+  <section class="phase" id="phase-1">
+    <div class="phase-head">
+      <span class="phase-tag mac">階段 1</span>
+      <div>
+        <h2>在你的 Mac 上打包安裝檔與準備隨身碟（約 5 分鐘）</h2>
+        <p>請先在 <code>pos-v2</code> 專案根目錄開啟終端機，確認已按 README 建好 <code>.venv</code>。下列打包指令都在這個目錄執行。</p>
+      </div>
+    </div>
+
+    <div class="step-card" data-step="s1">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 1.1：產生你的發行簽章金鑰（第一次才要做）</label>
+        <span class="env-badge">💻 你的 Mac 終端機</span>
+      </div>
+      <p>為了確保未來 Emily 只能安裝你簽署過的更新檔，先在你的 Mac 產生一對金鑰（會要求輸入兩次金鑰密碼，請記住這組密碼，以後出新版打包還會用到）：</p>
+      <div class="code-wrap">
+        <button type="button" class="copy-btn">複製</button>
+        <pre><code>mkdir -p ~/Desktop/PeiDingKeys ~/Desktop/PosInstall
+.venv/bin/python -B -m windows.release keygen ~/Desktop/PeiDingKeys/pos-test.pem ~/Desktop/PosInstall/pos-test.pub</code></pre>
+      </div>
+      <div class="callout warn">
+        <strong>保管提醒：</strong><code>pos-test.pem</code>（私鑰）留在你的 Mac 妥善保管，<strong>絕對不要</strong>複製到隨身碟或 Emily 的筆電；只需要帶 <code>pos-test.pub</code>（公鑰）過去。
+      </div>
+    </div>
+
+    <div class="step-card" data-step="s2">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 1.2：打包已簽署的安裝 ZIP，並備齊隨身碟 6 樣檔案</label>
+        <span class="env-badge">💻 你的 Mac 終端機</span>
+      </div>
+      <p>執行以下指令打包 <code>pos-test-0.4.0.zip</code>，並把需要帶去 Windows 的檔案全部整理進 <code>~/Desktop/PosInstall</code>：</p>
+      <div class="code-wrap">
+        <button type="button" class="copy-btn">複製</button>
+        <pre><code>.venv/bin/python -B -m windows.release build ~/Desktop/PeiDingKeys/pos-test.pem ~/Desktop/PosInstall/pos-test-0.4.0.zip
+cp -R windows ~/Desktop/PosInstall/windows
+cp docs/phase-2/demo-menu.json ~/Desktop/PosInstall/demo-menu.json
+cp docs/emily-pos-test-guide.html ~/Desktop/PosInstall/emily-pos-test-guide.html</code></pre>
+      </div>
+      <p>另外請到 <a href="https://github.com/caddyserver/caddy/releases/tag/v2.11.9" target="_blank" rel="noopener">Caddy v2.11.9 官方下載頁</a> 下載 Windows 64 位元版（檔名為 <code>caddy_2.11.9_windows_amd64.zip</code>），解壓取出裡面的 <code>caddy.exe</code> 放進 <code>~/Desktop/PosInstall/</code>。</p>
+      <p>最後把整個 <code>PosInstall</code> 資料夾複製到隨身碟，確認裡面有這 6 樣東西：</p>
+      <table>
+        <thead><tr><th>隨身碟內的項目</th><th>用途</th></tr></thead>
+        <tbody>
+          <tr><td><code>windows/</code> 資料夾</td><td>單一來源的 Windows 管理工具、Caddyfile 與桌面捷徑腳本</td></tr>
+          <tr><td><code>pos-test-0.4.0.zip</code></td><td>剛剛用你的私鑰簽署完成的 POS v2 應用程式包</td></tr>
+          <tr><td><code>pos-test.pub</code></td><td>給主機驗簽用的公開金鑰</td></tr>
+          <tr><td><code>caddy.exe</code></td><td>本機 HTTPS 伺服器執行檔（Windows amd64）</td></tr>
+          <tr><td><code>demo-menu.json</code>（或真實 ERP 匯出的菜單檔）</td><td>等一下給收銀平板匯入的測試菜單</td></tr>
+          <tr><td><code>emily-pos-test-guide.html</code></td><td>給 Emily 看的圖解操作與測試勾選表</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- PHASE 2 -->
+  <section class="phase" id="phase-2">
+    <div class="phase-head">
+      <span class="phase-tag win">階段 2</span>
+      <div>
+        <h2>準備 Emily 的 Windows 筆電環境（約 10 分鐘）</h2>
+        <p>安裝 Python、固定區網 IP、把檔案放到乾淨的目錄，並只開放私人網路的 443 連接埠。</p>
+      </div>
+    </div>
+
+    <div class="step-card" data-step="s3">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 2.1：安裝 64 位元 Python（3.12 以上）</label>
+        <span class="env-badge">🖥️ Windows 筆電</span>
+      </div>
+      <ol>
+        <li>前往 <a href="https://www.python.org/downloads/windows/" target="_blank" rel="noopener">python.org/downloads/windows</a> 下載最新的 <strong>Windows installer (64-bit)</strong>（建議 Python 3.12～3.14）。</li>
+        <li>安裝畫面最下方務必勾選 <strong>「Add python.exe to PATH」</strong>，再點選「Install Now」（預設就會包含 <code>tcl/tk</code> 視窗介面與 <code>pip</code>）。</li>
+        <li>安裝完後按 Windows 鍵搜尋「<strong>Windows PowerShell</strong>」打開，輸入 <code>python --version</code> 確認有顯示版本號。</li>
+      </ol>
+    </div>
+
+    <div class="step-card" data-step="s4">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 2.2：確認筆電的門市固定 IP（並設好 Wi-Fi 為「私人網路」）</label>
+        <span class="env-badge">🖥️ Windows 筆電</span>
+      </div>
+      <ol>
+        <li>打開 Windows「設定 → 網路和網際網路 → Wi-Fi → 點選店內 Wi-Fi」，把網路設定檔改成 <strong>「私人網路（Private）」</strong>（若維持「公用網路」，防火牆會擋住兩台平板連線！）。</li>
+        <li>在 PowerShell 輸入 <code>ipconfig</code>，找到無線區域網路（Wi-Fi）的 <strong>IPv4 位址</strong>（例如 <code>192.168.50.10</code>）。</li>
+        <li><strong>強烈建議</strong>：進店內 Wi-Fi 路由器後台，把這台筆電設成「DHCP 固定 IP（位址保留）」，避免日後重開機 IP 變動導致平板找不到原本的離線資料。</li>
+        <li>把查到的實際 IP 填回本頁最上方的「Windows 筆電的固定區網 IP」欄位，底下所有指令會立刻自動更新。</li>
+      </ol>
+    </div>
+
+    <div class="step-card" data-step="s5">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 2.3：建立安裝資料夾並擺好檔案</label>
+        <span class="env-badge">🖥️ Windows 筆電</span>
+      </div>
+      <p>把隨身碟插上筆電，在 PowerShell 貼上以下指令建立 <code data-tpl="{DIR}"></code>（避開桌面、OneDrive 與舊 POS 資料夾），並把 <code>windows\</code> 與 <code>bin\caddy.exe</code> 放就定位：</p>
+      <div class="code-wrap">
+        <button type="button" class="copy-btn">複製</button>
+        <pre><code data-tpl="New-Item -ItemType Directory -Force -Path '{DIR}\bin' | Out-Null
+Copy-Item -Recurse -Force '{USB}\windows' '{DIR}\windows'
+Copy-Item -Force '{USB}\caddy.exe' '{DIR}\bin\caddy.exe'
+cd '{DIR}'"></code></pre>
+      </div>
+      <p>完成後資料夾長這樣：</p>
+      <div class="tree" data-tpl="{DIR}\
+├── bin\
+│   └── caddy.exe
+└── windows\
+    ├── Caddyfile
+    ├── Desktop.ps1
+    ├── manage.py
+    ├── release.py
+    ├── requirements.txt
+    ├── runtime.py
+    └── snapshots.py"></div>
+    </div>
+
+    <div class="step-card" data-step="s6">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 2.4：開啟 Windows 防火牆的私人網路 TCP 443</label>
+        <span class="env-badge">🖥️ Windows 系統管理員 PowerShell</span>
+      </div>
+      <p>請在開始功能表對「Windows PowerShell」按右鍵選「<strong>以系統管理員身分執行</strong>」，貼上這行（只放行店內私人網路連入 HTTPS 443，絕不開放 8765）：</p>
+      <div class="code-wrap">
+        <button type="button" class="copy-btn">複製</button>
+        <pre><code>New-NetFirewallRule -DisplayName "PeiDing POS HTTPS (LAN)" -Direction Inbound -Protocol TCP -LocalPort 443 -Profile Private -Action Allow</code></pre>
+      </div>
+      <div class="callout ok">
+        執行成功後可關閉這個系統管理員視窗，以下步驟全部改回<strong>一般使用者的 PowerShell</strong>（Emily 平常登入的帳號）執行即可。
+      </div>
+    </div>
+  </section>
+
+  <!-- PHASE 3 -->
+  <section class="phase" id="phase-3">
+    <div class="phase-head">
+      <span class="phase-tag win">階段 3</span>
+      <div>
+        <h2>初始化測試帳本、建立四個中文桌面捷徑與首次啟動（約 5 分鐘）</h2>
+        <p>建立獨立 Python 虛擬環境、設定店主與出餐人員密碼、產生 Emily 的四個桌面圖示。</p>
+      </div>
+    </div>
+
+    <div class="step-card" data-step="s7">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 3.1：建立虛擬環境並安裝依賴套件</label>
+        <span class="env-badge">🖥️ Windows PowerShell（一般權限）</span>
+      </div>
+      <p>先確認筆電有連上網際網路（這一步需要從 PyPI 下載 FastAPI、Uvicorn、Cryptography、pywin32 等 6 個套件，安裝完後平常營業不需外網）：</p>
+      <div class="code-wrap">
+        <button type="button" class="copy-btn">複製</button>
+        <pre><code data-tpl="cd '{DIR}'
+python -m venv .venv
+$python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\python.exe'))
+& $python -m pip install -r .\windows\requirements.txt
+& $python -I -B -c &quot;import tkinter, sqlite3, win32api, win32job, uvicorn, cryptography; print('ALL_MODULES_OK')&quot;"></code></pre>
+      </div>
+      <p>看到最後一行印出 <code>ALL_MODULES_OK</code> 就代表所有必要元件都裝好了。</p>
+    </div>
+
+    <div class="step-card" data-step="s8">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 3.2：初始化隔離 TEST 帳本並設定兩組密碼</label>
+        <span class="env-badge">🖥️ Windows PowerShell</span>
+      </div>
+      <p>執行初始化指令，畫面會依序詢問「<strong>店主密碼</strong>（收銀平板用）」與「<strong>出餐人員密碼</strong>（廚房平板用）」——請設定<strong>至少 8 碼且兩組不可相同</strong>的密碼：</p>
+      <div class="code-wrap">
+        <button type="button" class="copy-btn">複製</button>
+        <pre><code data-tpl="& $python -I -B .\windows\manage.py setup {IP} '{USB}\pos-test-0.4.0.zip' '{USB}\pos-test.pub'"></code></pre>
+      </div>
+      <p>看到印出 <code>測試帳本安裝完成。</code> 即成功（此時會自動建立第一份 <code>initial</code> 初始備份與 <code>current.txt</code>）。</p>
+    </div>
+
+    <div class="step-card" data-step="s9">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 3.3：建立 Emily 的四個桌面中文捷徑</label>
+        <span class="env-badge">🖥️ Windows PowerShell</span>
+      </div>
+      <p>確認腳本來自可信來源後，在 Windows PowerShell 5.1 執行下列命令。若受執行原則限制，請交由管理員核對。</p>
+      <div class="code-wrap">
+        <button type="button" class="copy-btn">複製</button>
+        <pre><code>.\windows\Desktop.ps1</code></pre>
+      </div>
+      <p>回到桌面確認出現四個中文捷徑：<strong>「沛鼎測試 - 啟動 POS」</strong>、<strong>「沛鼎測試 - 安全關閉 POS」</strong>、<strong>「沛鼎測試 - 備份 POS」</strong>、<strong>「沛鼎測試 - 更新 POS」</strong>。</p>
+    </div>
+
+    <div class="step-card" data-step="s10">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 3.4：首次啟動 POS，並拿出本機根憑證</label>
+        <span class="env-badge">🖥️ Windows 桌面</span>
+      </div>
+      <ol>
+        <li>在桌面雙擊「<strong>沛鼎測試 - 啟動 POS</strong>」。</li>
+        <li>等待中文視窗顯示「<strong>啟動成功。請在平板開啟 <code data-tpl="https://{IP}"></code></strong>」。</li>
+        <li>（確認本機運作）先在筆電自己的瀏覽器開一下 <code data-tpl="https://{IP}"></code>（若出現憑證警告，請關閉該頁，核對並設定憑證信任後再測試）。</li>
+        <li>到檔案總管打開 <code data-tpl="{DIR}\tls\pki\authorities\local\"></code>，找到裡面的 <strong><code>root.crt</code></strong>（這就是等一下要裝進兩台平板的公開根憑證）。</li>
+      </ol>
+      <div class="callout danger">
+        <strong>安全紅線：</strong>只複製 <strong><code>root.crt</code></strong> 這單一個檔案給平板！<strong>絕對不要</strong>複製整個 <code>tls</code> 資料夾（裡面有私鑰）。
+      </div>
+    </div>
+  </section>
+
+  <!-- PHASE 4 -->
+  <section class="phase" id="phase-4">
+    <div class="phase-head">
+      <span class="phase-tag and">階段 4</span>
+      <div>
+        <h2>設定兩台 Android 平板（收銀平板 + 廚房平板，約 10 分鐘）</h2>
+        <p>兩台平板做完全相同的憑證與書籤設定，唯一差別是登入帳號不同（收銀用 <code>owner</code>、廚房用 <code>worker</code>）。</p>
+      </div>
+    </div>
+
+    <div class="step-card" data-step="s11">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 4.1：把 root.crt 裝進兩台 Android 平板的「CA 憑證」</label>
+        <span class="env-badge">📱 收銀平板 &amp; 廚房平板</span>
+      </div>
+      <ol>
+        <li>用 USB 線、AirDrop/傳檔工具或隨身碟，把剛剛那支 <code>root.crt</code> 複製到平板的「下載（Download）」資料夾。</li>
+        <li>打開 Android <strong>設定</strong>（不同廠牌路徑略有差異，直接用設定最上方的搜尋框搜「<strong>憑證</strong>」最快）：
+          <ul>
+            <li>常見路徑：<code>設定 → 安全性與隱私 → 更多安全性設定 → 加密與憑證 → 安裝憑證 → <strong>CA 憑證</strong></code></li>
+            <li>三星平板：<code>設定 → 安全性與隱私 → 其他安全性設定 → 從裝置儲存空間安裝 → <strong>CA 憑證</strong></code></li>
+          </ul>
+        </li>
+        <li>系統若跳出「您的隱私權可能會有風險」提示，點選「<strong>仍然安裝</strong>」，輸入平板解鎖 PIN 碼，選取剛剛的 <code>root.crt</code>，看到「已安裝 CA 憑證」即完成。</li>
+      </ol>
+      <div class="callout warn">
+        <strong>注意：</strong>務必選「<strong>CA 憑證</strong>」，不要選成「VPN 和應用程式使用者憑證」或「Wi-Fi 憑證」，否則 Chrome 還是會跳紅色警告。
+      </div>
+    </div>
+
+    <div class="step-card" data-step="s12">
+      <div class="step-top">
+        <label class="step-check"><input type="checkbox"> 步驟 4.2：開啟 POS 網址、加到主畫面，並交棒給 Emily 測試</label>
+        <span class="env-badge">📱 收銀平板 &amp; 廚房平板</span>
+      </div>
+      <ol>
+        <li>確認兩台平板都連在<strong>同一個門市 Wi-Fi</strong>（與 Windows 筆電同網段）。</li>
+        <li>打開平板的 <strong>Chrome</strong>，輸入 <code data-tpl="https://{IP}"></code>。</li>
+        <li>確認<strong>沒有</strong>出現紅色「您的連線不是私人連線」警告，且畫面直接顯示沛鼎 POS 登入畫面。</li>
+        <li>點 Chrome 右上角「⋮」→「<strong>加到主畫面</strong>」，分別命名為「<strong>沛鼎收銀（測試）</strong>」與「<strong>沛鼎廚房（測試）</strong>」，以後點桌面圖示就會全螢幕打開。</li>
+        <li><strong>收銀平板</strong>用帳號 <code>owner</code> + 店主密碼登入；<strong>廚房平板</strong>用帳號 <code>worker</code> + 出餐人員密碼登入。</li>
+        <li>現在把 <code>emily-pos-test-guide.html</code> 打開，照著裡面的 <strong>TC-01 ～ TC-18</strong> 逐關跑完實機測試！</li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- PHASE 5 -->
+  <section class="phase" id="phase-5">
+    <div class="phase-head">
+      <span class="phase-tag faq">階段 5</span>
+      <div>
+        <h2>常見卡關一秒排解 &amp; 未來如何出新版更新</h2>
+        <p>遇到狀況不用重裝，先對照這裡最快。</p>
+      </div>
+    </div>
+
+    <div class="step-card">
+      <table>
+        <thead><tr><th style="width:30%">遇到的現象</th><th>原因與解決方式</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>平板連不上 <code data-tpl="https://{IP}"></code>（一直轉圈或逾時）</td>
+            <td>90% 是 Windows Wi-Fi 還停在「公用網路（Public）」。到 Windows「設定 → Wi-Fi」改為<strong>私人網路</strong>，並確認步驟 2.4 的防火牆規則已新增，且平板與筆電連在同一個 Wi-Fi（不是訪客 Wi-Fi）。</td>
+          </tr>
+          <tr>
+            <td>平板出現「您的連線不是私人連線」</td>
+            <td><code>root.crt</code> 沒裝在「CA 憑證」區，或筆電 IP 跑掉變成別的數字。檢查 <code>ipconfig</code> 是否仍為 <code data-tpl="{IP}"></code>，並重做步驟 4.1。</td>
+          </tr>
+          <tr>
+            <td>按「啟動 POS」顯示「位址無法使用或已有其他程式佔用」</td>
+            <td>電腦上有舊版 POS、舊 Caddy 或其他程式佔住了 443 或 8765 埠。先把舊版 POS 關閉（或重開筆電），再按一次「啟動 POS」即可。</td>
+          </tr>
+          <tr>
+            <td>按桌面捷徑閃一下沒反應</td>
+            <td>打開 <code data-tpl="{DIR}\service.log"></code> 看最後幾行錯誤訊息，或在 PowerShell 執行 <code>&amp; .\.venv\Scripts\python.exe -I -B .\windows\manage.py status</code> 檢視狀態。</td>
+          </tr>
+          <tr>
+            <td>未來修正 Bug 要怎麼給 Emily 更新？</td>
+            <td>
+              1. 在你的 Mac 調高 <code>pyproject.toml</code> 版號（例如 <code>0.4.1</code>）後重跑：<br>
+              <code>.venv/bin/python -B -m windows.release build ~/Desktop/PeiDingKeys/pos-test.pem ~/Desktop/pos-test-0.4.1.zip</code><br>
+              2. 由維護人員將簽署 ZIP 發布到 GitHub Releases。請在 Windows 筆電下載該版的 <code>pos-test-版本號.zip</code>，不要選 GitHub 自動產生的 <code>Source code</code>。<br>
+              3. Emily 確認已關帳後，雙擊桌面「<strong>沛鼎測試 - 更新 POS</strong>」選取新 ZIP，完成後兩台平板按「<strong>重新載入</strong>」即可。
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+(function() {
+  const KEY = 'peiding_pos_v2_install_guide_v1';
+  const cfgIp = document.getElementById('cfgIp');
+  const cfgDir = document.getElementById('cfgDir');
+  const cfgUsb = document.getElementById('cfgUsb');
+  const steps = Array.from(document.querySelectorAll('.step-card[data-step]'));
+
+  function load() {
+    try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; }
+  }
+  function save(s) {
+    try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
+  }
+
+  const state = load();
+  state.done = state.done || {};
+  if (state.ip) cfgIp.value = state.ip;
+  if (state.dir) cfgDir.value = state.dir;
+  if (state.usb) cfgUsb.value = state.usb;
+
+  function renderTemplates() {
+    const ip = cfgIp.value.trim() || '192.168.50.10';
+    const dir = (cfgDir.value.trim() || 'C:\\PeiDingTest').replace(/\\+$/, '');
+    const usb = (cfgUsb.value.trim() || 'D:\\PosInstall').replace(/\\+$/, '');
+    document.querySelectorAll('[data-tpl]').forEach(el => {
+      el.textContent = el.dataset.tpl
+        .replace(/\{IP\}/g, ip)
+        .replace(/\{DIR\}/g, dir)
+        .replace(/\{USB\}/g, usb);
+    });
+    state.ip = ip; state.dir = dir; state.usb = usb;
+    save(state);
+  }
+
+  [cfgIp, cfgDir, cfgUsb].forEach(inp => inp.addEventListener('input', renderTemplates));
+  renderTemplates();
+
+  function updateProgress() {
+    let done = 0;
+    steps.forEach(card => {
+      const cb = card.querySelector('input[type="checkbox"]');
+      card.classList.toggle('done', cb.checked);
+      if (cb.checked) done++;
+    });
+    const pct = Math.round((done / steps.length) * 100);
+    document.getElementById('progText').textContent = `安裝進度：${done} / ${steps.length} 步（${pct}%）`;
+    document.getElementById('progFill').style.width = pct + '%';
+  }
+
+  steps.forEach(card => {
+    const id = card.dataset.step;
+    const cb = card.querySelector('input[type="checkbox"]');
+    cb.checked = !!state.done[id];
+    cb.addEventListener('change', () => {
+      state.done[id] = cb.checked;
+      save(state);
+      updateProgress();
+    });
+  });
+  updateProgress();
+
+  document.querySelectorAll('.copy-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const text = btn.parentElement.querySelector('pre code').textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = '已複製 ✓';
+        btn.classList.add('copied');
+        setTimeout(() => { btn.textContent = '複製'; btn.classList.remove('copied'); }, 1500);
+      } catch {
+        alert('瀏覽器未允許自動複製，請手動選取文字複製。');
+      }
+    });
+  });
+
+  document.getElementById('resetBtn').addEventListener('click', () => {
+    if (!confirm('確定要重設安裝進度勾選嗎？')) return;
+    state.done = {};
+    save(state);
+    steps.forEach(c => c.querySelector('input[type="checkbox"]').checked = false);
+    updateProgress();
+  });
+})();
+</script>
+</body>
+</html>

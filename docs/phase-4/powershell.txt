@@ -1,0 +1,4 @@
+PASS Desktop.ps1: complete syntax tree, no error nodes
+tree-sitter 0.27.0
+tree-sitter-powershell 0.26.4
+Static check only. Windows PowerShell 5.1 execution pending.

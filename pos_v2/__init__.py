@@ -1,0 +1,1 @@
+"""PeiDing POS v2."""

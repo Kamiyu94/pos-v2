@@ -1,0 +1,857 @@
+import * as queue from './outbox.js?v=3'
+import { install } from './updates.js?v=3'
+import {
+  queueList,
+  reports,
+  esc,
+  btn,
+  money,
+  empty,
+  login,
+  register,
+  config,
+  board,
+  active,
+  password,
+  reason,
+  suffix,
+  counts,
+  quantity,
+  total,
+} from './views.js?v=3'
+const $ = (selector) => document.querySelector(selector)
+const uuid = () => crypto.randomUUID()
+const main = $('main'),
+  modal = $('dialog'),
+  form = $('#form')
+let state,
+  owner,
+  tab,
+  cart = [],
+  history = false,
+  feed,
+  live = false,
+  audio,
+  busy = false,
+  fetching,
+  again,
+  timer
+let submit,
+  version = null,
+  offline = false,
+  queued = null,
+  reportRows = [],
+  syncing = false
+const messages = {
+  ERP_KEY_NOT_CONFIGURED: '尚未設定 ERP 驗章公鑰',
+  EXPORT_NOT_FOUND: '找不到對應的 ERP 匯出批次',
+  LOGIN_FAILED: '密碼不正確，請重新輸入',
+  LOGIN_REQUIRED: '請重新登入',
+  OWNER_REQUIRED: '請由店主操作',
+  OWNER_CONFIRMATION_FAILED: '店主密碼不正確',
+  TRY_AGAIN_LATER: '嘗試次數過多，請稍後再試',
+  SOLD_OUT: '有品項已售完，請調整本次點餐',
+  MENU_CHANGED: '菜單已更新，請移除舊品項後重新選取',
+  MENU_HASH_MISMATCH: '檔案內容不一致，請重新從 ERP 匯出',
+  MENU_STALE: '這是舊版菜單',
+  MENU_INVALID: '菜單格式有誤',
+  BANK_MISMATCH: '轉帳金額或末碼不符，請重新核對',
+  BANK_CONFIRMATION_REQUIRED: '請先確認銀行入帳',
+  INSUFFICIENT_CASH: '實收金額不足',
+  ORDER_CHANGED: '訂單已更新，請返回查看最新進度',
+  ORDER_ALREADY_PAID: '本單已收款，請查看出餐進度',
+  ORDER_NOT_READY: '還有餐點未完成',
+  REFUND_PENDING: '請先到出餐進度確認退款已交付',
+  BANK_PENDING: '請先到出餐進度核對銀行轉帳',
+  COUNT_CHANGED: '盤點已更新，請重新檢查差額',
+  COUNT_LOCKED: '已盤點，不能再變更本班交易',
+  SYNC_UNKNOWN: '無法確認同步狀態，請重新連線',
+  SYNC_PENDING: '還有待確認的紀錄，請先核對',
+  SHIFT_NOT_OPEN: '班次已變更，請重新查看',
+  HANDOVER_REQUIRED: '還有未交餐訂單，請到出餐進度處理',
+  INVALID_INPUT: '輸入內容不完整或格式錯誤',
+  RECOUNT_LIMIT: '本班已覆點一次',
+  RETENTION_INVALID: '留存張數超過實點',
+  REFUND_UNAVAILABLE: '本次退款已處理或紀錄有異動，請返回核對',
+}
+function notice(text) {
+  const el = $('#notice')
+  el.textContent = text
+  el.hidden = false
+  clearTimeout(timer)
+  timer = setTimeout(() => (el.hidden = true), 5500)
+}
+function unlock() {
+  if (!window.AudioContext) return
+  audio ??= new AudioContext()
+  audio.resume().catch(() => {})
+}
+function alertOrder(text) {
+  notice(text)
+  if (audio?.state !== 'running') return
+  for (const [i, hz] of [660, 880].entries()) {
+    const tone = audio.createOscillator(),
+      gain = audio.createGain(),
+      t = audio.currentTime + i * 0.17
+    tone.frequency.value = hz
+    gain.gain.setValueAtTime(0.12, t)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.32)
+    tone.connect(gain)
+    gain.connect(audio.destination)
+    tone.start(t)
+    tone.stop(t + 0.34)
+  }
+}
+async function api(path, body) {
+  const r = await fetch('/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(12000),
+  })
+  const data = r.status === 204 ? {} : await r.json()
+  if (!r.ok) {
+    if (data.error === 'LOGIN_REQUIRED') signedOut()
+    const e = new Error(messages[data.error] || '未完成，請重新核對（' + (data.error || r.status) + '）')
+    e.status = r.status
+    e.code = data.error
+    e.rejected = r.status >= 400 && r.status < 500
+    throw e
+  }
+  return data
+}
+function signedOut() {
+  feed?.close()
+  feed = null
+  state = null
+  cart = []
+  queue.invalidate().catch(() => {})
+  owner = false
+  version = null
+  queued = null
+  reportRows = []
+  $('#sync').hidden = true
+  live = false
+  modal.close()
+  $('nav').innerHTML = ''
+  $('#tools').innerHTML = ''
+  main.innerHTML = login()
+  $('#login').onsubmit = async (e) => {
+    e.preventDefault()
+    unlock()
+    const f = e.target
+    f.querySelector('button').disabled = true
+    try {
+      await api('login', Object.fromEntries(new FormData(f)))
+      await refresh()
+    } catch (err) {
+      f.querySelector('.error').textContent = err.message
+      f.querySelector('button').disabled = false
+    }
+  }
+}
+function listen() {
+  if (feed || !window.EventSource) return
+  feed = new EventSource('/api/events')
+  feed.onmessage = (e) => {
+    live = true
+    tools()
+    if (state?.cursor !== e.data) refresh()
+  }
+  feed.onerror = () => {
+    live = false
+    tools()
+  }
+  feed.addEventListener('expired', signedOut)
+}
+function tools() {
+  if (!state) return
+  $('#tools').innerHTML =
+    `<span class="${live ? 'live' : 'warn'}">${offline ? '離線' : live ? '● 即時連線' : '正在重連'}</span>${btn('sound', audio?.state === 'running' ? '試音' : '開啟音效')}${btn('logout', '登出')}`
+}
+function render() {
+  if (!state) return
+  const s = state
+  const ready = s.orders.filter((o) => o.status === 'ready' && !o.refund_pending).length
+  const tabs = owner
+    ? [
+        ['sale', '點餐'],
+        ['board', ready ? '可交餐 ' + ready : '出餐進度'],
+        ['menu', '菜單'],
+        ['close', '關帳'],
+        ['report', '報表'],
+      ]
+    : [
+        ['board', '出餐看板'],
+        ['menu', '售完管理'],
+      ]
+  $('nav').innerHTML = tabs
+    .map(([key, label]) => btn('tab', label, key === tab ? 'on' : '', key))
+    .join('')
+  tools()
+  const hold = queued?.filter((r) => r.status === 'quarantined').length
+  const el = $('#sync')
+  el.hidden = !(offline || (owner && (!queued || queued.length)))
+  el.className = 'strip ' + (owner && (!queued || hold) ? 'danger' : '')
+  el.innerHTML = owner
+    ? !queued
+      ? '<b>本機訂單狀態未知，已暫停收款與關帳。請勿清除資料。</b>'
+      : `<b>${offline ? '離線 · 僅收現金，請口頭通知廚房　' : ''}${hold ? hold + ' 筆待人工處理　' : ''}未同步 ${queued.length} 筆</b>${btn('tab', '同步清單', '', 'sync')}`
+    : '離線 · 暫停更新，請與收銀台確認餐點'
+  if (queued?.length === 0 && !cart.length && !modal.open) $('#update small').textContent = ''
+  if (owner && tab === 'sync') main.innerHTML = queueList(queued)
+  else if (owner && tab === 'report') main.innerHTML = reports(reportRows)
+  else if (tab === 'menu') main.innerHTML = config(s, owner)
+  else if (!s.shift_id)
+    main.innerHTML = `<section class="panel stack login"><h1>尚未開班</h1>${owner ? btn('open', '輸入開班現金', 'primary') : '請等候收銀台開班'}${owner && s.last_closed_id ? btn('export', '匯出本班 ERP 關帳檔（ZIP）', '', s.last_closed_id) : ''}</section>`
+  else if (tab === 'close' || (s.counted && tab === 'sale')) main.innerHTML = closing()
+  else if (tab === 'sale') main.innerHTML = register(s, cart)
+  else main.innerHTML = board(s, owner, history)
+}
+async function local() {
+  const current = state
+  if (!owner || !current) return
+  try {
+    const [items, d] = await queue.lock(async () => [
+      await queue.rows(),
+      current.shift_id ? await queue.draft(current.shift_id) : { cart: [], version: null },
+    ])
+    if (state !== current) return
+    queued = items
+    cart = d.cart
+    version = d.version
+  } catch {
+    queued = null
+  }
+}
+async function take(next, disconnected = false) {
+  const oldOffline = offline,
+    oldQueue = JSON.stringify(queued),
+    oldVersion = version
+  offline = disconnected || !navigator.onLine
+  const prior = state
+  if (prior?.shift_id !== next.shift_id) $('#notice').hidden = true
+  if (!prior || prior.actor.id !== next.actor.id) {
+    modal.close()
+    owner = next.actor.username === 'owner'
+    tab = owner ? 'sale' : 'board'
+    history = false
+    cart = []
+    version = null
+    queued = null
+  }
+  state = next
+  if (owner) {
+    try {
+      if (!disconnected) await queue.lock(() => queue.remember(next, () => api('state')))
+      await local()
+    } catch {
+      queued = null
+    }
+  } else if (prior?.actor.username === 'owner') await queue.invalidate().catch(() => {})
+  if (prior?.shift_id !== next.shift_id) {
+    modal.close()
+    history = false
+  }
+  if (prior && prior.cursor !== next.cursor) {
+    const alerts = []
+    for (const o of next.orders) {
+      const old = prior.orders.find((x) => x.id === o.id)
+      if (!owner && !old && active(o)) alerts.push('#' + o.number + ' 新單')
+      else if (owner && o.status === 'ready' && old?.status !== 'ready')
+        alerts.push('#' + o.number + ' 可交餐')
+      else if (!owner && o.remake_reason && !old?.remake_reason) alerts.push('#' + o.number + ' 補做')
+      else if (!owner && o.lines.some((i, n) => i.cancelled && !old?.lines[n]?.cancelled))
+        alerts.push('#' + o.number + ' 有餐點取消')
+    }
+    if (alerts.length) {
+      history = false
+      alertOrder(alerts.join('、'))
+    }
+  }
+  if (
+    oldOffline !== offline ||
+    JSON.stringify(prior?.menu) !== JSON.stringify(next.menu) ||
+    oldQueue !== JSON.stringify(queued) ||
+    oldVersion !== version ||
+    !prior ||
+    prior.cursor !== next.cursor ||
+    prior.actor.id !== next.actor.id
+  )
+    render()
+  if (!offline) {
+    listen()
+    if (owner && !syncing && queued?.some((r) => r.status === 'pending' && r.actorId === next.actor.id))
+      flush().catch((e) => notice(e.message))
+  }
+}
+async function refresh() {
+  if (fetching) {
+    again = true
+    return fetching
+  }
+  fetching = (async () => {
+    do {
+      again = false
+      try {
+        await take(await api('state'))
+      } catch (e) {
+        if (!e.rejected) {
+          offline = true
+          live = false
+          if (!state) {
+            const saved = await queue.restore().catch(() => null)
+            if (saved) await take(saved, true)
+            else main.innerHTML = empty('請連線登入，系統正在重試…')
+          } else if (owner && Date.now() >= state.expires_at * 1000) signedOut()
+          else render()
+        } else if (!state && !$('#login')) signedOut()
+      }
+    } while (again)
+  })()
+  try {
+    await fetching
+  } finally {
+    fetching = null
+  }
+}
+function ask(title, html, ok, fn) {
+  $('#fields').innerHTML = '<h2>' + esc(title) + '</h2>' + html
+  $('#yes').textContent = ok
+  $('#form .error').textContent = ''
+  submit = fn
+  if (!modal.open) modal.showModal()
+}
+$('#back').onclick = () => modal.close()
+modal.oncancel = (e) => {
+  if (busy) e.preventDefault()
+}
+modal.onclose = () => {
+  if (!modal.open) {
+    $('#fields').innerHTML = ''
+    if (queued?.length === 0 && !cart.length) $('#update small').textContent = ''
+  }
+}
+async function run(fn) {
+  if (busy) return
+  busy = true
+  $('#yes').disabled = $('#back').disabled = true
+  try {
+    await fn()
+  } catch (e) {
+    const msg = e.rejected
+      ? e.message
+      : e instanceof TypeError || e.name === 'TimeoutError'
+        ? '連線中斷，結果尚未確認，請先重新核對'
+        : e.message
+    if (modal.open) $('#form .error').textContent = msg
+    else notice(msg)
+    await refresh()
+  } finally {
+    busy = false
+    $('#yes').disabled = $('#back').disabled = false
+  }
+}
+form.onsubmit = (e) => {
+  e.preventDefault()
+  const action = submit
+  run(async () => {
+    await action(new FormData(form))
+    if (action === submit) modal.close()
+  })
+}
+const command = () => ({ command_id: uuid(), shift_id: state.shift_id })
+const orderRef = (o) => ({ ...command(), order_id: o.id, revision: o.revision })
+async function write(path, body) {
+  const response = await api(path, body)
+  await refresh()
+  return response
+}
+async function persist(items, expected = version) {
+  const saved = await queue.saveCart(state, items, expected)
+  cart = items
+  version = saved
+  render()
+}
+async function flush(options) {
+  if (syncing || !owner || !state || offline) {
+    if (options) throw new Error('請等候連線與同步完成後重試')
+    return
+  }
+  syncing = true
+  try {
+    const sent = await queue.drain(state.actor.id, api, options)
+    await local()
+    render()
+    if (sent.length) await refresh()
+    else if (options) notice('原單尚未確認，請保留紀錄並核對')
+  } finally {
+    syncing = false
+  }
+}
+function payment() {
+  if (!queued || !cart.length) throw queue.unavailable()
+  if (cart.length > 200 || cart.some((i) => i.line.addons.length > 20) || total(cart) > 100000000000)
+    throw new Error('本單超過單筆上限，請拆單收款。')
+  const items = cart,
+    serial = version
+  const due = total(items)
+  const ref = { ...command(), order_id: uuid(), lines: cart.map((v) => v.line), expected_minor: due }
+  ask(
+    '收款 · ' + money(due),
+    `<label>收款方式<select name="method"><option value="cash">現金</option><option value="bank" ${offline || !navigator.onLine ? 'disabled' : ''}>銀行轉帳</option></select></label><div id="tender" class="stack"></div>`,
+    '確認收款',
+    async (f) => {
+      if (!queued) throw queue.unavailable()
+      const method = f.get('method')
+      const body = {
+        ...ref,
+        captured_at: new Date().toISOString(),
+        method,
+        ...(method === 'cash'
+          ? { tendered_minor: Number(f.get('cash')) * 100 }
+          : { bank_suffix: f.get('suffix'), bank_observed: f.has('observed') }),
+      }
+      if (method === 'bank' && (offline || !navigator.onLine)) throw new Error('離線期間僅能收現金')
+      if (method === 'cash' && (!Number.isSafeInteger(body.tendered_minor) || body.tendered_minor < due))
+        throw new Error('請核對實收金額')
+      await queue.enqueue(state, body, items, serial)
+      cart = []
+      version = null
+      await local()
+      modal.close()
+      render()
+      notice(
+        '已存本機 · ' + (method === 'cash' ? '找零 ' + money(body.tendered_minor - due) : '轉帳待核對'),
+      )
+      if (!offline) flush().catch((e) => notice(e.message))
+    },
+  )
+  const method = form.elements.method
+  method.onchange = () => {
+    $('#tender').innerHTML =
+      method.value === 'bank'
+        ? suffix +
+          '<label class="check"><input name="observed" type="checkbox" required>已確認銀行實際入帳 ' +
+          money(due) +
+          '</label>'
+        : `<label>實收（元）<input type="number" min="${due / 100}" name="cash" max="1000000000" inputmode="numeric" required value="${due / 100}"></label><div class="price" id="change">找零 $0</div>`
+    if (form.elements.cash)
+      form.elements.cash.oninput = () =>
+        ($('#change').textContent = '找零 ' + money(Number(form.elements.cash.value) * 100 - due))
+  }
+  method.onchange()
+}
+function edit(index) {
+  const serial = version,
+    items = structuredClone(cart),
+    item = items[index],
+    p = item.product,
+    line = item.line
+  const sauces = p.sauces
+    .map(
+      (s) =>
+        `<label>${esc(s.name)}<select name="${s.id}">${[
+          ['normal', '正常'],
+          ['none', '不加'],
+          ['extra', '加量'],
+        ]
+          .filter(([k]) => k === 'normal' || (k === 'none' ? s.allow_omit : s.allow_extra))
+          .map(
+            ([key, label]) =>
+              `<option value="${key}" ${line.sauces[s.id] === key ? 'selected' : ''}>${label}</option>`,
+          )
+          .join('')}</select></label>`,
+    )
+    .join('')
+  const add = state.addons
+    .map(
+      (a) =>
+        `<label>${esc(a.name)} ＋${money(a.unit_price_minor)}<input name="${a.addon_id}" type="number" min="0" max="10" value="${line.addons.find((x) => x.addon_id === a.addon_id)?.count || 0}"></label>`,
+    )
+    .join('')
+  ask(
+    item.title,
+    sauces + add + `<label>備註<input name="note" maxlength="200" value="${esc(line.note)}"></label>`,
+    '儲存',
+    async (f) => {
+      item.pricedAddons = []
+      line.note = f.get('note').normalize('NFC')
+      line.addons = []
+      item.due = p.price_minor
+      const notes = []
+      for (const s of p.sauces) {
+        const level = f.get(s.id)
+        line.sauces[s.id] = level
+        if (level !== 'normal') notes.push(s.name + (level === 'none' ? '不加' : '加量'))
+      }
+      for (const a of state.addons) {
+        const count = Number(f.get(a.addon_id))
+        if (count) {
+          line.addons.push({ addon_id: a.addon_id, version_id: a.version_id, count })
+          item.pricedAddons.push({ ...a, count })
+          item.due += count * a.unit_price_minor
+          notes.push(a.name + ' × ' + count)
+        }
+      }
+      item.detail = [...notes, line.note].filter(Boolean).join(' · ')
+      await persist(items, serial)
+    },
+  )
+}
+
+function closing() {
+  const b = state.balance,
+    waiting = state.orders.filter(active)
+  const panel = (content) => '<section class="panel stack"><h1>本班關帳</h1>' + content + '</section>'
+  if (!queued) return panel('<p>本機訂單狀態未知，無法盤點或關帳。</p>')
+  if (queued.length)
+    return panel(
+      '尚有 ' + queued.length + ' 筆未同步或待查。' + btn('tab', '檢視未同步訂單', 'primary', 'sync'),
+    )
+  if (offline) return panel('請連線後再盤點與關帳。')
+  if (cart.length || waiting.length)
+    return panel(
+      (cart.length
+        ? `<h2>未付款草稿 · ${cart.length} 份 · ${money(total(cart))}</h2>${cart.map((i) => '<p>' + esc(i.title) + ' ' + money(i.due) + '</p>').join('')}${btn('clear', '取消草稿')}`
+        : '') +
+        waiting
+          .map(
+            (o) =>
+              `<p>#${esc(o.number)} · ${o.refund_pending ? '待退現' : o.needs_check ? '轉帳待核對' : '待完成或交餐'}</p>`,
+          )
+          .join('') +
+        btn('tab', cart.length ? '返回點餐' : '查看出餐進度', 'primary', cart.length ? 'sale' : 'board'),
+    )
+  if (!b)
+    return panel(
+      '<p>本班訂單已處理完成。請清點抽屜內現金，送出後才會顯示帳面金額。</p>' +
+        btn('count', '開始盤點', 'primary'),
+    )
+  const delta = b.difference_minor
+  const recount =
+    b.count.phase === 'closing' ? btn('recount', '重新覆點（限一次）') : '<p>已使用一次覆點</p>'
+  return panel(
+    `<p>帳面 ${money(b.expected_minor)}　實點 ${money(b.count.total_minor)}</p><h2>差額 ${money(delta)}</h2>${recount}` +
+      (delta && !b.approved
+        ? btn('approve', '查核並核准差額', 'accent')
+        : btn('close', delta ? '例外關帳' : '正常關帳', 'primary')),
+  )
+}
+function countDialog(action) {
+  const b = state.balance,
+    closing = action === 'close',
+    exception = !!b?.difference_minor
+  const ref = command()
+  if (action === 'open') ref.shift_id = uuid()
+  if (closing) Object.assign(ref, { count_id: b.count.count_id, exception })
+  const heading = {
+    open: '開班現金',
+    count: '抽屜實點',
+    recount: '覆點 · 僅限一次',
+    close: '確認留存與取出',
+  }[action]
+  ask(
+    heading,
+    '<p>' +
+      (closing ? '請輸入留存張數，其餘取出。' : '請輸入各面額張數，未填視為 0。') +
+      '</p>' +
+      counts(closing ? b.count.denominations : null) +
+      (closing && exception ? password : ''),
+    closing ? (exception ? '確認例外關帳' : '確認關帳') : '確認送出',
+    async (f) => {
+      const body = { ...ref, counts: quantity(f) }
+      if (closing && exception) body.password = f.get('password')
+      if (action === 'open') await write('shifts/open', body)
+      else {
+        await queue.guardCount(state, (n) => api('shifts/' + action, { ...body, pending: n }))
+        await refresh()
+      }
+      tab = action === 'open' || closing ? 'sale' : 'close'
+      render()
+    },
+  )
+  const sum = () => {
+    const value = Object.entries(quantity(new FormData(form))).reduce(
+      (s, [u, n]) => s + Number(u) * n,
+      0,
+    )
+    $('#subtotal').textContent = closing
+      ? '留存 ' + money(value) + ' · 取出 ' + money(b.count.total_minor - value)
+      : '合計 ' + money(value)
+  }
+  $('.denoms').oninput = sum
+  sum()
+}
+function refund(o) {
+  const ref = orderRef(o)
+  ask(
+    '取消餐點 · #' + o.number,
+    o.lines
+      .filter((i) => !i.cancelled)
+      .map(
+        (i) =>
+          `<label class="check"><input type="checkbox" name="items" value="${i.id}">${esc(i.name)} · ${esc(i.size)}　${money(i.due_minor)}</label>`,
+      )
+      .join(''),
+    '退款試算',
+    async (f) => {
+      const { command_id, ...quote } = ref
+      quote.item_ids = f.getAll('items')
+      if (!quote.item_ids.length) throw new Error('請選擇要取消的餐點')
+      const q = await api('refunds/quote', quote)
+      ask(
+        '核准退現 ' + money(q.refund_minor),
+        '<p>取消後應收 ' +
+          money(q.remaining_due_minor) +
+          '。核准後請另行確認已退現。</p>' +
+          reason +
+          password,
+        '店主核准',
+        (data) =>
+          write('refunds/approve', {
+            ...quote,
+            command_id,
+            amount_minor: q.refund_minor,
+            reason: data.get('reason'),
+            password: data.get('password'),
+          }),
+      )
+    },
+  )
+}
+function download(blob, name) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 15000)
+}
+function importMenu() {
+  ask(
+    '匯入 ERP 菜單',
+    '<label>選取 ERP 菜單 JSON（peiding-menu.v1）<input type="file" name="file" accept=".json" required></label><p>套用後自動下載回執 JSON，請帶回 ERP。</p>',
+    '套用菜單',
+    async (f) => {
+      const file = f.get('file')
+      const r = await fetch('/api/menu', {
+        method: 'POST',
+        body: file,
+        headers: { 'Content-Type': 'application/json' },
+      })
+      const doc = await r.json()
+      if (!r.ok) throw new Error(messages[doc.error] || doc.error)
+      download(
+        new Blob([JSON.stringify(doc)], { type: 'application/json' }),
+        'menu-receipt-' + doc.version + '.json',
+      )
+      await refresh()
+      notice('菜單已套用，版本 ' + doc.version)
+    },
+  )
+}
+async function click(action, id) {
+  const [key, line] = id.split(':')
+  const o = state.orders.find((x) => x.id === key)
+  if (action === 'sound') {
+    alertOrder('提示音已開啟')
+    tools()
+    return
+  }
+  if (action === 'logout') {
+    if (offline) throw new Error('請連線後登出')
+    await api('logout', {})
+    signedOut()
+    return
+  }
+  if (action === 'tab') {
+    $('#notice').hidden = true
+    if (id === 'report') reportRows = await api('reports')
+    tab = id
+    history = false
+    render()
+    return
+  }
+  if (action === 'history') {
+    history = !history
+    render()
+    return
+  }
+  if (action === 'save') {
+    const row = queued.find((r) => r.seq === Number(id))
+    return download(
+      new Blob([JSON.stringify(row)], { type: 'application/json' }),
+      'payment-' + row.body.order_id + '.json',
+    )
+  }
+  if (offline && !['add', 'edit', 'copy', 'remove', 'clear', 'pay'].includes(action))
+    throw new Error('此操作需要主機連線')
+  if (action === 'retry') return flush({ seq: Number(id) })
+  if (action === 'review') {
+    const row = queued.find((r) => r.seq === Number(id))
+    return ask(
+      '核對原單 · ' + money(row.body.expected_minor),
+      '<p>已核對現金或轉帳及實際供餐？核准後以原單、原價補登，請勿再收款。</p>' + reason + password,
+      '核准補登',
+      (f) => flush({ seq: row.seq, approval: Object.fromEntries(f) }),
+    )
+  }
+  if (action === 'export') {
+    const r = await fetch('/api/shifts/' + encodeURIComponent(id) + '/export')
+    if (!r.ok) throw new Error('匯出失敗，請核對登入狀態與班次')
+    return download(await r.blob(), 'peiding-' + id + '.zip')
+  }
+  if (action === 'receipt')
+    return ask(
+      '匯入 ERP 簽章回條',
+      '<input type="file" name="file" accept=".json" required>',
+      '驗證回條',
+      async (f) => {
+        const r = await fetch('/api/receipts', {
+          method: 'POST',
+          body: f.get('file'),
+          headers: { 'Content-Type': 'application/json' },
+        })
+        if (!r.ok) {
+          const doc = await r.json()
+          throw new Error(messages[doc.error] || '驗章失敗，請確認來源與批次')
+        }
+        reportRows = await api('reports')
+        render()
+        notice('已驗證簽章與匯出批次')
+      },
+    )
+  if (action === 'import') return importMenu()
+  if (action === 'addon')
+    return ask(
+      '新增加料',
+      '<label>名稱<input required name="name" maxlength="80"></label><label>售價（元）<input type="number" min="1" name="price" required></label>',
+      '儲存',
+      (f) =>
+        write('addons', {
+          addon_id: uuid(),
+          version_id: uuid(),
+          name: f.get('name'),
+          unit_price_minor: Number(f.get('price')) * 100,
+          active: true,
+        }),
+    )
+  if (action === 'retire') {
+    const { name, unit_price_minor } = state.addons.find((a) => a.addon_id === id)
+    return ask('下架 ' + name, '既有訂單會保留原有加料。', '確認下架', () =>
+      write('addons', { name, unit_price_minor, addon_id: id, version_id: uuid(), active: false }),
+    )
+  }
+  if (action === 'stock')
+    return write('availability', {
+      ...command(),
+      sku_id: id,
+      unavailable: !state.menu.find((m) => m.sku_id === id).sold_out,
+    })
+  if (['count', 'open', 'recount', 'close'].includes(action)) return countDialog(action)
+  if (action === 'approve') {
+    const ref = { ...command(), count_id: state.balance.count.count_id }
+    return ask('差額 ' + money(state.balance.difference_minor), reason + password, '核准差額', (f) =>
+      write('shifts/approve', { ...ref, ...Object.fromEntries(f) }),
+    )
+  }
+  if (action === 'pay') return payment()
+  if (action === 'edit') return edit(Number(id))
+  if (action === 'add') {
+    const p = state.menu[Number(id)]
+    await persist([
+      ...cart,
+      {
+        product: p,
+        title: p.name + ' · ' + p.size,
+        due: p.price_minor,
+        line: {
+          sku_id: p.sku_id,
+          catalog_version_id: p.catalog_version_id,
+          sauces: {},
+          addons: [],
+          note: '',
+        },
+      },
+    ])
+  }
+  if (action === 'copy') await persist([...cart, structuredClone(cart[Number(id)])])
+  if (action === 'remove') await persist(cart.filter((_, i) => i !== Number(id)))
+  if (action === 'clear') {
+    const serial = version
+    return ask('清空本次點餐？', '尚未收款的餐點將移除。', '清空', () => persist([], serial))
+  }
+  if (o) {
+    const ref = orderRef(o)
+    if (action === 'refund') return refund(o)
+    if (action === 'bankcheck')
+      return ask(
+        '核對轉帳 · #' + o.number,
+        suffix + '<label>入帳金額（元）<input name="amount" required type="number" min="0"></label>',
+        '確認相符',
+        (f) =>
+          write('payments/check', {
+            order_id: o.id,
+            shift_id: ref.shift_id,
+            amount_minor: Number(f.get('amount')) * 100,
+            bank_suffix: f.get('suffix'),
+          }),
+      )
+    if (action === 'deliver')
+      return ask(
+        '確認已退現 ' + money(o.reserved_minor),
+        '確定已將現金交給顧客？請勿重複交付。',
+        '已交付現金',
+        () =>
+          write('refunds/deliver', {
+            command_id: ref.command_id,
+            shift_id: ref.shift_id,
+            order_id: o.id,
+            refund_id: o.refund_id,
+          }),
+      )
+    if (action === 'remake')
+      return ask('補做 · #' + o.number, reason, '通知補做', (f) =>
+        write('remake', { ...ref, reason: f.get('reason') }),
+      )
+    if (action === 'handover') return write('handover', ref)
+    if (['finish', 'complete', 'accept', 'start'].includes(action))
+      return write('progress', { ...ref, action: line ? 'complete' : action, item_id: line })
+  }
+  render()
+  if (action === 'add' || action === 'copy') $('.cartlist').scrollTop = 1e6
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-action]')
+  if (b && state) {
+    unlock()
+    run(() => click(b.dataset.action, b.dataset.id))
+  }
+})
+queue.onChange(async () => {
+  if (owner) {
+    await local()
+    render()
+  }
+})
+function startUpdates() {
+  install().catch(() => {
+    if (!navigator.serviceWorker?.controller) notice('離線畫面尚未就緒，正在重試')
+    if (navigator.onLine) setTimeout(startUpdates, 60000)
+    else window.addEventListener('online', startUpdates, { once: true })
+  })
+}
+startUpdates()
+window.addEventListener('online', refresh)
+window.addEventListener('offline', () => {
+  live = false
+  offline = true
+  render()
+})
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refresh()
+})
+setInterval(() => {
+  if (state || !$('#login')) refresh()
+}, 4500)
+refresh()

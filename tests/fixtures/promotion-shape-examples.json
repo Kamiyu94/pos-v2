@@ -1,0 +1,228 @@
+[
+  {
+    "schema_version": "peiding-pos-rule/1.0",
+    "campaign_id": "00000000-0000-0000-0000-000000000065",
+    "version_id": "00000000-0000-0000-0000-000000000065",
+    "engine_version": "pos-price/1.0",
+    "effective_from": "2026-10-23T04:00:00Z",
+    "effective_until": "2026-10-23T04:00:00Z",
+    "weekdays": [
+      0
+    ],
+    "time_start": "11:00",
+    "time_end": "11:00",
+    "rules": [
+      {
+        "rule_id": "00000000-0000-0000-0000-000000000065",
+        "group_id": "00000000-0000-0000-0000-000000000065",
+        "kind": "discount_percent",
+        "eligible_sku_ids": [],
+        "excluded_sku_ids": [],
+        "max_applications_per_order": 1,
+        "include_paid_modifiers": false,
+        "params": {
+          "pay_basis_points": 0
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "peiding-pos-rule/1.0",
+    "campaign_id": "00000000-0000-0000-0000-000000000065",
+    "version_id": "00000000-0000-0000-0000-000000000065",
+    "engine_version": "pos-price/1.0",
+    "effective_from": "2026-10-23T04:00:00Z",
+    "effective_until": "2026-10-23T04:00:00Z",
+    "weekdays": [
+      0
+    ],
+    "time_start": "11:00",
+    "time_end": "11:00",
+    "rules": [
+      {
+        "rule_id": "00000000-0000-0000-0000-000000000065",
+        "group_id": "00000000-0000-0000-0000-000000000065",
+        "kind": "discount_amount",
+        "eligible_sku_ids": [],
+        "excluded_sku_ids": [],
+        "max_applications_per_order": 1,
+        "include_paid_modifiers": false,
+        "params": {
+          "reduction_minor": 0
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "peiding-pos-rule/1.0",
+    "campaign_id": "00000000-0000-0000-0000-000000000065",
+    "version_id": "00000000-0000-0000-0000-000000000065",
+    "engine_version": "pos-price/1.0",
+    "effective_from": "2026-10-23T04:00:00Z",
+    "effective_until": "2026-10-23T04:00:00Z",
+    "weekdays": [
+      0
+    ],
+    "time_start": "11:00",
+    "time_end": "11:00",
+    "rules": [
+      {
+        "rule_id": "00000000-0000-0000-0000-000000000065",
+        "group_id": "00000000-0000-0000-0000-000000000065",
+        "kind": "bundle",
+        "eligible_sku_ids": [],
+        "excluded_sku_ids": [],
+        "max_applications_per_order": 1,
+        "include_paid_modifiers": false,
+        "params": {
+          "components": [],
+          "bundle_price_minor": 0
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "peiding-pos-rule/1.0",
+    "campaign_id": "00000000-0000-0000-0000-000000000065",
+    "version_id": "00000000-0000-0000-0000-000000000065",
+    "engine_version": "pos-price/1.0",
+    "effective_from": "2026-10-23T04:00:00Z",
+    "effective_until": "2026-10-23T04:00:00Z",
+    "weekdays": [
+      0
+    ],
+    "time_start": "11:00",
+    "time_end": "11:00",
+    "rules": [
+      {
+        "rule_id": "00000000-0000-0000-0000-000000000065",
+        "group_id": "00000000-0000-0000-0000-000000000065",
+        "kind": "buy_specific_get_specific",
+        "eligible_sku_ids": [],
+        "excluded_sku_ids": [],
+        "max_applications_per_order": 1,
+        "include_paid_modifiers": false,
+        "params": {
+          "components": [],
+          "gifts": []
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "peiding-pos-rule/1.0",
+    "campaign_id": "00000000-0000-0000-0000-000000000065",
+    "version_id": "00000000-0000-0000-0000-000000000065",
+    "engine_version": "pos-price/1.0",
+    "effective_from": "2026-10-23T04:00:00Z",
+    "effective_until": "2026-10-23T04:00:00Z",
+    "weekdays": [
+      0
+    ],
+    "time_start": "11:00",
+    "time_end": "11:00",
+    "rules": [
+      {
+        "rule_id": "00000000-0000-0000-0000-000000000065",
+        "group_id": "00000000-0000-0000-0000-000000000065",
+        "kind": "threshold_discount",
+        "eligible_sku_ids": [],
+        "excluded_sku_ids": [],
+        "max_applications_per_order": 1,
+        "include_paid_modifiers": false,
+        "params": {
+          "threshold_minor": 100,
+          "reduction_minor": 0,
+          "repeat": false
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "peiding-pos-rule/1.0",
+    "campaign_id": "00000000-0000-0000-0000-000000000065",
+    "version_id": "00000000-0000-0000-0000-000000000065",
+    "engine_version": "pos-price/1.0",
+    "effective_from": "2026-10-23T04:00:00Z",
+    "effective_until": "2026-10-23T04:00:00Z",
+    "weekdays": [
+      0
+    ],
+    "time_start": "11:00",
+    "time_end": "11:00",
+    "rules": [
+      {
+        "rule_id": "00000000-0000-0000-0000-000000000065",
+        "group_id": "00000000-0000-0000-0000-000000000065",
+        "kind": "threshold_gift",
+        "eligible_sku_ids": [],
+        "excluded_sku_ids": [],
+        "max_applications_per_order": 1,
+        "include_paid_modifiers": false,
+        "params": {
+          "threshold_minor": 100,
+          "gifts": [],
+          "repeat": false
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "peiding-pos-rule/1.0",
+    "campaign_id": "00000000-0000-0000-0000-000000000065",
+    "version_id": "00000000-0000-0000-0000-000000000065",
+    "engine_version": "pos-price/1.0",
+    "effective_from": "2026-10-23T04:00:00Z",
+    "effective_until": "2026-10-23T04:00:00Z",
+    "weekdays": [
+      0
+    ],
+    "time_start": "11:00",
+    "time_end": "11:00",
+    "rules": [
+      {
+        "rule_id": "00000000-0000-0000-0000-000000000065",
+        "group_id": "00000000-0000-0000-0000-000000000065",
+        "kind": "buy_n_get_m_lowest",
+        "eligible_sku_ids": [],
+        "excluded_sku_ids": [],
+        "max_applications_per_order": 1,
+        "include_paid_modifiers": false,
+        "params": {
+          "buy_count": 1,
+          "gift_count": 1
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "peiding-pos-rule/1.0",
+    "campaign_id": "00000000-0000-0000-0000-000000000065",
+    "version_id": "00000000-0000-0000-0000-000000000065",
+    "engine_version": "pos-price/1.0",
+    "effective_from": "2026-10-23T04:00:00Z",
+    "effective_until": "2026-10-23T04:00:00Z",
+    "weekdays": [
+      0
+    ],
+    "time_start": "11:00",
+    "time_end": "11:00",
+    "rules": [
+      {
+        "rule_id": "00000000-0000-0000-0000-000000000065",
+        "group_id": "00000000-0000-0000-0000-000000000065",
+        "kind": "addon_purchase",
+        "eligible_sku_ids": [],
+        "excluded_sku_ids": [],
+        "max_applications_per_order": 1,
+        "include_paid_modifiers": false,
+        "params": {
+          "components": [],
+          "offer_sku_ids": [],
+          "offer_count": 1,
+          "offer_unit_price_minor": 0
+        }
+      }
+    ]
+  }
+]

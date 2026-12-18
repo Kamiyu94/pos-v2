@@ -1,0 +1,164 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "peiding-pos-receipt/1.0"
+    },
+    "source_instance_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "export_batch_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "package_manifest_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "erp_import_batch_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "erp_instance_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "committed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "received_through_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000000
+    },
+    "financial_state": {
+      "enum": [
+        "posted",
+        "pending",
+        "not_applicable"
+      ]
+    },
+    "inventory_state": {
+      "enum": [
+        "posted",
+        "pending",
+        "not_applicable"
+      ]
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000000
+          },
+          "status": {
+            "enum": [
+              "created",
+              "duplicate",
+              "pending"
+            ]
+          },
+          "erp_target_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 30
+          },
+          "financial_state": {
+            "enum": [
+              "posted",
+              "pending",
+              "not_applicable"
+            ]
+          },
+          "inventory_state": {
+            "enum": [
+              "posted",
+              "pending",
+              "not_applicable"
+            ]
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "event_id",
+          "event_seq",
+          "status",
+          "erp_target_ids",
+          "financial_state",
+          "inventory_state",
+          "reason_code"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 20000
+    },
+    "created_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000000
+    },
+    "duplicate_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000000
+    },
+    "pending_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000000
+    },
+    "signature_key_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "signature_base64": {
+      "type": "string",
+      "minLength": 80,
+      "maxLength": 100
+    }
+  },
+  "required": [
+    "schema_version",
+    "source_instance_id",
+    "export_batch_id",
+    "package_manifest_sha256",
+    "erp_import_batch_id",
+    "erp_instance_id",
+    "committed_at",
+    "received_through_seq",
+    "financial_state",
+    "inventory_state",
+    "results",
+    "created_count",
+    "duplicate_count",
+    "pending_count",
+    "signature_key_id",
+    "signature_base64"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:peiding:pos:receipt:1.0"
+}

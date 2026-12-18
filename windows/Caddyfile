@@ -1,0 +1,15 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	persist_config off
+	storage file_system {
+		root tls
+	}
+}
+
+https://{$POS_HOST:127.0.0.1}:{$POS_PORT:443} {
+	bind {$POS_HOST:127.0.0.1}
+	tls internal
+	reverse_proxy http://127.0.0.1:8765
+}

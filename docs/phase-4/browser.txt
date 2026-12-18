@@ -1,0 +1,14 @@
+tests/browser_smoke.py
+PASS: two HTTPS sessions, cashier, kitchen, SSE, offline fallback, bank, recount and close
+tests/browser_phase3.py
+PASS real ERP export_menu -> file upload -> menu_receipt; SW active
+PASS stale confirmation from a second tab rejected without payment
+PASS draft reload + cancellation; unavailable IndexedDB blocked count and close at submit
+PASS shift 1 normal difference_minor 0 ERP inspect + normalization policy
+PASS two offline payments -> offline reload -> exact ordered replay and acknowledgments
+PASS shift 2 normal difference_minor 0 ERP inspect + normalization policy
+PASS shift 3 exception difference_minor -75000 ERP inspect + normalization policy
+PASS daily report + shift 4 opened
+PASS SOLD_OUT held -> owner review; update guarded, switched and pruned old shell; zero API cache entries
+PASS Phase 2 migration, mismatched acknowledgment retained, exact retry reconciled once
+PASS injected MENU_CHANGED + IDEMPOTENCY_CONFLICT persisted across reload; no auto replacement

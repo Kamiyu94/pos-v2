@@ -1,0 +1,10 @@
+macOS arm64 · temporary TEST store, 127.0.0.1 only
+Caddy v2.11.9 · mac_arm64.tar.gz SHA-256 d075afc620376679a77b453399bf7ada264cab3280b2833e4ed1372abc0c1c13
+PASS occupied backend port left untouched, stop with no host safe
+PASS actual Caddy -> Uvicorn /api/health, local CA verified; repeat start
+PASS HTTPS login, spoofed scheme replaced; direct HTTP rejected
+PASS manual hot backup and automatic daily backup
+PASS graceful stop with an active SSE stream
+PASS signed but unloadable candidate rejected by preflight before stopping service
+PASS candidate gated; final switch failure auto-restarted original through Caddy
+PASS retry of identical signed ZIP, verified new HTTPS host and restored session

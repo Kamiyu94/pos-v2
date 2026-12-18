@@ -1,0 +1,58 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.6, pytest-9.2.0, pluggy-1.7.0 -- ./.venv/bin/python
+cachedir: .pytest_cache
+rootdir: .
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.16.0
+collecting ... collected 47 items
+
+tests/test_auth.py::test_cookie_session_and_logout PASSED                [  2%]
+tests/test_auth.py::test_credentials_never_echo_and_origin PASSED        [  4%]
+tests/test_auth.py::test_account_confirmation_revocation PASSED          [  6%]
+tests/test_auth.py::test_sensitive_actions_and_expiry PASSED             [  8%]
+tests/test_exchange.py::test_original_files PASSED                       [ 10%]
+tests/test_exchange.py::test_json_contracts PASSED                       [ 12%]
+tests/test_exchange.py::test_sale_refund_and_posting[cash] PASSED        [ 14%]
+tests/test_exchange.py::test_sale_refund_and_posting[bank] PASSED        [ 17%]
+tests/test_exchange.py::test_tampering_and_test_boundary PASSED          [ 19%]
+tests/test_exchange.py::test_cannot_export_unknown_coverage_as_complete[None] PASSED [ 21%]
+tests/test_exchange.py::test_cannot_export_unknown_coverage_as_complete[coverage1] PASSED [ 23%]
+tests/test_exchange.py::test_cannot_export_unknown_coverage_as_complete[coverage2] PASSED [ 25%]
+tests/test_exchange.py::test_cannot_export_unknown_coverage_as_complete[coverage3] PASSED [ 27%]
+tests/test_ledger.py::test_database_guards PASSED                        [ 29%]
+tests/test_ledger.py::test_rollback_and_replay PASSED                    [ 31%]
+tests/test_ledger.py::test_append_only_even_with_replace PASSED          [ 34%]
+tests/test_ledger.py::test_caught_duplicate_rolls_back_whole_group PASSED [ 36%]
+tests/test_ledger.py::test_reject_invalid_money[1.0] PASSED              [ 38%]
+tests/test_ledger.py::test_reject_invalid_money[True] PASSED             [ 40%]
+tests/test_ledger.py::test_reject_invalid_money[8501] PASSED             [ 42%]
+tests/test_ledger.py::test_reject_invalid_money[9007199254740992] PASSED [ 44%]
+tests/test_ledger.py::test_wrong_source PASSED                           [ 46%]
+tests/test_ledger.py::test_concurrent_writers PASSED                     [ 48%]
+tests/test_ledger.py::test_replace_cannot_hide_a_paid_order PASSED       [ 51%]
+tests/test_ledger.py::test_unique_revision_constraint PASSED             [ 53%]
+tests/test_online.py::test_proxy_and_unauthenticated[flags0] PASSED      [ 55%]
+tests/test_online.py::test_proxy_and_unauthenticated[flags1] PASSED      [ 57%]
+tests/test_online.py::test_live_sale_progress_reconnect PASSED           [ 59%]
+tests/test_online.py::test_cashier_without_kitchen_and_idempotency PASSED [ 61%]
+tests/test_online.py::test_bank_partial_refund_reconciliation PASSED     [ 63%]
+tests/test_online.py::test_sold_out_customization_and_remake PASSED      [ 65%]
+tests/test_online.py::test_blind_count_over_http_and_stale_approval PASSED [ 68%]
+tests/test_online.py::test_full_cancel_before_handover PASSED            [ 70%]
+tests/test_online.py::test_drink_separation_and_remake_after_handover PASSED [ 72%]
+tests/test_online.py::test_offline_conflict_approval_preserves_original[SOLD_OUT] PASSED [ 74%]
+tests/test_online.py::test_offline_conflict_approval_preserves_original[MENU_CHANGED] PASSED [ 76%]
+tests/test_online.py::test_archive_owner_only_stable_batch_and_signed_receipt PASSED [ 78%]
+tests/test_online.py::test_browser_assets_and_timestamp PASSED           [ 80%]
+tests/test_roundtrip.py::test_import_and_receipt PASSED                  [ 82%]
+tests/test_roundtrip.py::test_menu_reject_invalid PASSED                 [ 85%]
+tests/test_roundtrip.py::test_prices PASSED                              [ 87%]
+tests/test_roundtrip.py::test_erp_roundtrip[normal] PASSED               [ 89%]
+tests/test_roundtrip.py::test_erp_roundtrip[exception] PASSED            [ 91%]
+tests/test_roundtrip.py::test_fractional_recipe_and_price PASSED         [ 93%]
+tests/test_roundtrip.py::test_stable_skus_and_sequence_across_shifts PASSED [ 95%]
+tests/test_roundtrip.py::test_recount_and_sequential_revisions PASSED    [ 97%]
+tests/test_roundtrip.py::test_recount_requires_new_approval_even_for_same_difference PASSED [100%]
+
+============================= 47 passed in 41.97s ==============================

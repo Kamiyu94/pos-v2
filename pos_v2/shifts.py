@@ -1,0 +1,532 @@
+"""TEST shift operations with one atomic command boundary."""
+
+import re
+from datetime import datetime, timedelta, timezone
+
+from .auth import SensitiveAction, current, require_owner
+from .catalog import catalog, historical_item
+from .contracts import DomainError, canonical, digest, parse_json
+from .db import connection, now, uid
+from .exporter import export_range
+from .ledger import append, read_events
+from .orders import OrderActions, customize, project, snapshot, unchecked
+
+
+def _count(denominations, phase):
+    if not isinstance(denominations, dict) or any(
+        type(unit) is not int
+        or unit not in (100, 500, 1000, 5000, 10000, 20000, 50000, 100000, 200000)
+        or type(n) is not int
+        or not 0 <= n <= 100000
+        for unit, n in denominations.items()
+    ):
+        raise DomainError("COUNT_INVALID")
+    return {
+        "count_id": uid(),
+        "phase": phase,
+        "previous_count_id": None,
+        "total_minor": sum(u * n for u, n in denominations.items()),
+        "denominations": [
+            {"denomination_minor": u, "count": n} for u, n in sorted(denominations.items())
+        ],
+    }
+
+
+def _item(item, position):
+    if not item or not item["sellable"]:
+        raise DomainError("SKU_UNAVAILABLE")
+    price = item["price_minor"]
+    if price % 100:
+        raise DomainError("ERP_WHOLE_YUAN_REQUIRED")
+    return {
+        "item_instance_id": uid(),
+        "position": position,
+        "sku_id": item["sku_id"],
+        "catalog_version_id": item["catalog_version_id"],
+        "name": item["product_name"],
+        "size": item["name"],
+        "base_minor": price,
+        "due_minor": price,
+        "discount_minor": 0,
+        "gift": False,
+        "cancelled": False,
+        "content_revision": 1,
+        "received_revision": None,
+        "route": item["route"],
+        "preparation_state": "queued",
+        "addons": [],
+        "sauces": [{"sauce_id": s["id"], "level": "normal"} for s in item["sauces"]],
+        "operating_quantities": item["operating_quantities"],
+        "note": "",
+        "promotion_selection": "none",
+        "consent_substitution": False,
+        "substitution_from": None,
+        "substitution_to": None,
+    }
+
+
+def _orders(events):
+    return {
+        e["entity_id"]: e["payload"]["order"] for e in events if e["event_type"] == "order_placed"
+    }
+
+
+def _ids(events, kind):
+    return {e["entity_id"] for e in events if e["event_type"] == kind}
+
+
+def _coverage(db, device, pending):
+    if type(pending) is not int or pending < 0:
+        raise DomainError("SYNC_UNKNOWN")
+    if pending or db.execute("SELECT 1 FROM quarantined LIMIT 1").fetchone():
+        raise DomainError("SYNC_PENDING")
+    at = now()
+    return {
+        "captured_at": at,
+        "devices": [
+            {"device_id": device, "last_seen_at": at, "pending_count": pending, "status": "online"}
+        ],
+        "complete": True,
+        "unresolved_ids": [],
+    }
+
+
+class Shift(OrderActions):
+    """A caller supplies a durable shift ID, a session and an explicit cashier report.
+
+    The current TEST scope has a single synchronous cashier. Hold a write transaction
+    across each decision and its events. Never use session data as a sync report.
+    """
+
+    def __init__(self, path, token, device_id, shift_id):
+        self.path, self.token, self.device, self.id = path, token, device_id, shift_id
+
+    def _run(
+        self,
+        command_id,
+        operation,
+        args,
+        handler,
+        *,
+        password=None,
+        confirmation=None,
+        review_reason=None,
+        captured_at=None,
+    ):
+        with connection(self.path, write=True) as db:
+            actor = current(db, self.token)
+            if actor["username"] != "owner" and operation not in (
+                "complete",
+                "start",
+                "accept",
+                "availability",
+            ):
+                raise DomainError("OWNER_REQUIRED")
+            if confirmation:
+                require_owner(db, self.token, confirmation, password)
+            request = [actor["id"], self.device, self.id, operation, args]
+            prior = db.execute(
+                "SELECT * FROM commands WHERE command_id=?", (command_id,)
+            ).fetchone()
+            if prior:
+                if prior["request_hash"] != digest(request):
+                    raise DomainError("IDEMPOTENCY_CONFLICT")
+                return read_events(db, prior["first_seq"] - 1, prior["last_seq"])[-1]["payload"]
+            shift = db.execute("SELECT * FROM shifts WHERE id=?", (self.id,)).fetchone()
+            if operation == "open":
+                if shift or db.execute("SELECT 1 FROM shifts WHERE last_seq IS NULL").fetchone():
+                    raise DomainError("SHIFT_EXISTS")
+                date = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+                history = []
+            else:
+                if not shift or shift["last_seq"] is not None:
+                    raise DomainError("SHIFT_NOT_OPEN")
+                if (
+                    operation not in ("complete", "start", "accept", "availability")
+                    and shift["cashier_id"] != self.device
+                ):
+                    raise DomainError("WRONG_CASHIER")
+                date = shift["business_date"]
+                history = read_events(db, shift["first_seq"] - 1)
+                counted = bool(_ids(history, "cash_counted"))
+                if counted != (operation in ("recount", "approve", "close", "exception")):
+                    raise DomainError("COUNT_LOCKED" if counted else "COUNT_REQUIRED")
+            store = db.execute("SELECT * FROM store").fetchone()
+            events = []
+            timestamp = now()
+
+            def emit(kind, payload, *, entity=None, revenue=0, cash=0, bank=0, payable=0):
+                entity = entity or self.id
+                revision = 1 + max(
+                    (e["entity_revision"] for e in (*history, *events) if e["entity_id"] == entity),
+                    default=0,
+                )
+                key = uid()
+                payment = kind in ("payment_confirmed", "refund_delivered")
+                events.append(
+                    {
+                        "source_system": "peiding-pos",
+                        "source_instance_id": store["source_instance_id"],
+                        "store_id": store["id"],
+                        "environment": store["environment"],
+                        "event_id": key,
+                        "source_row_id": key,
+                        "entity_id": entity,
+                        "entity_revision": revision,
+                        "event_type": kind,
+                        "event_version": 1,
+                        "business_date": date,
+                        "occurred_at": captured_at or timestamp,
+                        "created_at": timestamp,
+                        "synced_at": None,
+                        "original_sale_business_date": None,
+                        "cash_business_date": date if payment else None,
+                        "cash_occurred_at": (captured_at or timestamp) if payment else None,
+                        "actor_id": actor["id"],
+                        "authorized_by_id": actor["id"] if confirmation else None,
+                        "device_id": self.device,
+                        "shift_id": self.id,
+                        "cash_custody_shift_id": self.id,
+                        "offline_session_id": None,
+                        "original_event_id": None,
+                        "correction_reason": review_reason,
+                        "payload": payload,
+                        "effects": {
+                            "revenue_delta_minor": revenue,
+                            "cash_delta_minor": cash,
+                            "bank_delta_minor": bank,
+                            "refund_payable_delta_minor": payable,
+                            "inventory": "none",
+                        },
+                    }
+                )
+
+            coverage = handler(db, history, emit, actor["id"], date)
+            recorded = append(db, command_id, events, request=request)
+            if operation == "open":
+                db.execute(
+                    "INSERT INTO shifts(id,cashier_id,business_date,first_seq) VALUES (?,?,?,?)",
+                    (self.id, self.device, date, recorded[0]["event_seq"]),
+                )
+            if operation in ("close", "exception"):
+                db.execute(
+                    "UPDATE shifts SET last_seq=?,coverage=?,retained=? WHERE id=?",
+                    (
+                        recorded[-1]["event_seq"],
+                        canonical(coverage).decode(),
+                        canonical(args[0]).decode(),
+                        self.id,
+                    ),
+                )
+            return recorded[-1]["payload"]
+
+    def open(self, command_id, denominations):
+        count = _count(denominations, "opening")
+
+        def run(db, history, emit, actor, date):
+            emit(
+                "shift_opened",
+                {"shift_id": self.id, "kind": "sales", "custodian_id": actor, "count": count},
+            )
+
+        return self._run(command_id, "open", count["denominations"], run)
+
+    def pay_cash(self, command_id, order_id, skus, tendered_minor):
+        return self.pay(command_id, order_id, skus, tendered_minor=tendered_minor)
+
+    def pay(
+        self,
+        command_id,
+        order_id,
+        skus,
+        *,
+        tendered_minor=None,
+        bank_suffix=None,
+        expected_minor=None,
+        review_reason=None,
+        password=None,
+        captured_at=None,
+    ):
+        """Record placement and confirmed payment together, or neither."""
+
+        def run(db, history, emit, actor, date):
+            bank = bank_suffix is not None
+            if bank and (
+                tendered_minor is not None or not re.fullmatch(r"[0-9]{4,5}", bank_suffix)
+            ):
+                raise DomainError("BANK_MISMATCH")
+            if not skus or (not bank and (type(tendered_minor) is not int or tendered_minor % 100)):
+                raise DomainError("INVALID_SALE")
+            if db.execute(
+                "SELECT 1 FROM events WHERE entity_id=? AND event_type='order_placed'", (order_id,)
+            ).fetchone():
+                raise DomainError("ORDER_ALREADY_PAID")
+            menu = catalog(db)
+            sold_out = {
+                r[0] for r in db.execute("SELECT sku_id FROM availability WHERE unavailable=1")
+            }
+            items = []
+            for i, spec in enumerate(skus, 1):
+                sku = spec if isinstance(spec, str) else spec["sku_id"]
+                if sku in sold_out and not review_reason:
+                    raise DomainError("SOLD_OUT")
+                product = (
+                    historical_item(db, sku, spec["catalog_version_id"])
+                    if review_reason
+                    else menu.get(sku)
+                )
+                if isinstance(spec, dict) and (
+                    not product or spec["catalog_version_id"] != product["catalog_version_id"]
+                ):
+                    raise DomainError("MENU_CHANGED")
+                line = _item(product, i)
+                if isinstance(spec, dict):
+                    customize(db, self.id, line, product, spec, historical=bool(review_reason))
+                items.append(line)
+            total = sum(i["due_minor"] for i in items)
+            if expected_minor is not None and total != expected_minor:
+                raise DomainError("MENU_CHANGED")
+            if not bank and tendered_minor < total:
+                raise DomainError("INSUFFICIENT_CASH")
+            order = {
+                "order_id": order_id,
+                "business_date": date,
+                "items": items,
+                "pickup_number": f"{len(_orders(history)) + 1:03d}",
+                "state": "placed",
+                "revision": 1,
+                "payment_method": "bank" if bank else "cash",
+                "payment_state": "confirmed",
+                "gross_minor": total,
+                "received_minor": total,
+                "discount_minor": 0,
+                "due_minor": total,
+                "campaign_version_id": None,
+                "handover_state": "unready",
+                "sync_state": "synced",
+                "refund_reserved_minor": 0,
+                "refund_delivered_minor": 0,
+            }
+            emit(
+                "order_placed", {"quote_id": uid(), "order": order}, entity=order_id, revenue=total
+            )
+            emit(
+                "payment_confirmed",
+                {
+                    "order_id": order_id,
+                    "payment_id": uid(),
+                    "movement": {
+                        "account": "bank" if bank else "cash",
+                        "direction": "in",
+                        "amount_minor": total,
+                        "custody_shift_id": self.id,
+                        "purpose": "sale",
+                    },
+                    "tendered_minor": tendered_minor,
+                    "change_minor": None if bank else tendered_minor - total,
+                    "bank_suffix": bank_suffix,
+                    "bank_observed_at": now() if bank else None,
+                    "payment_state": "confirmed",
+                },
+                entity=order_id,
+                cash=0 if bank else total,
+                bank=total if bank else 0,
+            )
+
+        args = [order_id, skus, tendered_minor, bank_suffix, expected_minor]
+        if captured_at is not None:
+            args.append(captured_at)
+        return self._run(
+            command_id,
+            "pay",
+            args,
+            run,
+            password=password,
+            review_reason=review_reason,
+            confirmation=SensitiveAction.OFFLINE if review_reason else None,
+            captured_at=captured_at,
+        )
+
+    def count(self, command_id, denominations, *, pending):
+        count = _count(denominations, "closing")
+
+        def run(db, history, emit, actor, date):
+            _coverage(db, self.device, pending)
+            rows = project(history)
+            if any(row["refund"] for row in rows.values()):
+                raise DomainError("REFUND_PENDING")
+            if unchecked(db, history):
+                raise DomainError("BANK_PENDING")
+            waiting = {
+                k
+                for k, row in rows.items()
+                if row["status"] not in ("handed", "cancelled") or row["remedy"]
+            }
+            if waiting:
+                raise DomainError("HANDOVER_REQUIRED", f"待交餐 {sorted(waiting)}")
+            emit("cash_counted", count)
+
+        return self._run(command_id, "count", [count["denominations"], pending], run)
+
+    def recount(self, command_id, denominations, *, pending):
+        count = _count(denominations, "recount")
+
+        def run(db, history, emit, actor, date):
+            counts = [e["payload"] for e in history if e["event_type"] == "cash_counted"]
+            if len(counts) > 1:
+                raise DomainError("RECOUNT_LIMIT")
+            _coverage(db, self.device, pending)
+            count["previous_count_id"] = counts[0]["count_id"]
+            emit("cash_counted", count)
+
+        return self._run(command_id, "recount", [count["denominations"], pending], run)
+
+    def counted_balance(self):
+        """Reveal expected cash only after the blind count is committed."""
+        with connection(self.path) as db:
+            if current(db, self.token)["username"] != "owner":
+                raise DomainError("OWNER_REQUIRED")
+            shift = db.execute("SELECT * FROM shifts WHERE id=?", (self.id,)).fetchone()
+            if not shift or shift["cashier_id"] != self.device:
+                raise DomainError("WRONG_CASHIER")
+            events = read_events(db, shift["first_seq"] - 1, shift["last_seq"])
+            if not _ids(events, "cash_counted"):
+                raise DomainError("COUNT_REQUIRED")
+            count, _, expected, difference = _balance(events)
+            return {
+                "expected_minor": expected,
+                "actual_minor": count["total_minor"],
+                "difference_minor": difference,
+            }
+
+    def approve(self, command_id, reason, password, *, count_id=None):
+        def run(db, history, emit, actor, date):
+            count, _, _, difference = _balance(history)
+            if count_id is not None and count["count_id"] != count_id:
+                raise DomainError("COUNT_CHANGED")
+            if not reason.strip() or not difference or _approval(history, count):
+                raise DomainError("DIFFERENCE_INVALID")
+            emit(
+                "cash_difference_recorded",
+                {
+                    "difference_id": uid(),
+                    "count_id": count["count_id"],
+                    "difference_minor": difference,
+                    "reason": reason,
+                    "resolution": "approved_short" if difference < 0 else "approved_over",
+                },
+            )
+
+        return self._run(
+            command_id,
+            "approve",
+            [count_id, reason],
+            run,
+            password=password,
+            confirmation=SensitiveAction.DIFFERENCE,
+        )
+
+    def close(self, command_id, retain, *, pending, exception=False, password=None, count_id=None):
+        retained = _count(retain, "closing")
+
+        def run(db, history, emit, actor, date):
+            coverage = _coverage(db, self.device, pending)
+            count, opening, expected, difference = _balance(history)
+            if count_id is not None and count["count_id"] != count_id:
+                raise DomainError("COUNT_CHANGED")
+            actual = count["total_minor"]
+            available = {r["denomination_minor"]: r["count"] for r in count["denominations"]}
+            if any(n > available.get(unit, 0) for unit, n in retain.items()):
+                raise DomainError("RETENTION_INVALID")
+            exceptions = []
+            if exception is not bool(difference):
+                raise DomainError("CLOSURE_STATUS_MISMATCH")
+            if difference:
+                approval = _approval(history, count)
+                if not approval or approval["payload"]["difference_minor"] != difference:
+                    raise DomainError("APPROVAL_REQUIRED")
+                exceptions = [
+                    {
+                        "exception_id": uid(),
+                        "kind": "cash_difference",
+                        "entity_id": approval["payload"]["difference_id"],
+                        "amount_minor": abs(difference),
+                        "responsible_actor_id": approval["authorized_by_id"],
+                        "due_at": approval["created_at"],
+                        "reason": approval["payload"]["reason"],
+                        "resolved": True,
+                    }
+                ]
+            emit(
+                "shift_closed",
+                {"shift_id": self.id, "count": count, "difference_minor": difference},
+            )
+            emit(
+                "closing_recorded",
+                {
+                    "closing_id": uid(),
+                    "version": 1,
+                    "count": count,
+                    "status": "exception" if exception else "normal",
+                    "exceptions": exceptions,
+                    "opening_minor": opening,
+                    "expected_minor": expected,
+                    "actual_minor": actual,
+                    "difference_minor": difference,
+                    "retained_minor": retained["total_minor"],
+                    "withdrawn_minor": actual - retained["total_minor"],
+                    "reserve_minor": 0,
+                    "supersedes_closing_id": None,
+                },
+            )
+            return coverage
+
+        return self._run(
+            command_id,
+            "exception" if exception else "close",
+            [retained["denominations"], pending, count_id],
+            run,
+            password=password,
+            confirmation=SensitiveAction.EXCEPTION if exception else None,
+        )
+
+    def export(self):
+        with connection(self.path) as db:
+            actor = current(db, self.token)
+            if actor["username"] != "owner":
+                raise DomainError("OWNER_REQUIRED")
+            shift = db.execute("SELECT * FROM shifts WHERE id=?", (self.id,)).fetchone()
+            if not shift or shift["last_seq"] is None:
+                raise DomainError("CLOSING_WORKFLOW_REQUIRED")
+            start, end = shift["first_seq"] - 1, shift["last_seq"]
+            events = read_events(db, start, end)
+            # ERP compares the item array byte-for-value against the original sale.
+            orders = [snapshot(row) for row in project(events).values()]
+            return export_range(
+                db,
+                actor["id"],
+                orders,
+                start=start,
+                end=end,
+                package_type="closing",
+                coverage=parse_json(shift["coverage"]),
+            )
+
+
+def _approval(history, count):
+    return next(
+        (
+            e
+            for e in history
+            if e["event_type"] == "cash_difference_recorded"
+            and e["payload"]["count_id"] == count["count_id"]
+        ),
+        None,
+    )
+
+
+def _balance(history):
+    count = next(e["payload"] for e in reversed(history) if e["event_type"] == "cash_counted")
+    opening = history[0]["payload"]["count"]["total_minor"]
+    expected = opening + sum(e["effects"]["cash_delta_minor"] for e in history)
+    return count, opening, expected, count["total_minor"] - expected

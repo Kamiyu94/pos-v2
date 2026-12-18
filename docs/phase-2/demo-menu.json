@@ -1,0 +1,233 @@
+{
+  "batch_id": "71e0d5be-8cf6-47d9-97be-eba8f0282dd5",
+  "content_hash": "adc23623134a34f75187fe53616232cd6b4d8d884233cbc1eef1d2644d0fca3c",
+  "currency": "TWD",
+  "data": {
+    "categories": [
+      {
+        "active": true,
+        "id": "b4e5f017-58be-4633-8a9b-aa46d8b8fdca",
+        "name": "測試"
+      }
+    ],
+    "components": [
+      {
+        "active": true,
+        "id": "d0200dce-f359-4b77-9639-e56134a49c8a",
+        "kind": "sauce",
+        "name": "辣醬",
+        "unit": "酌量"
+      }
+    ],
+    "products": [
+      {
+        "category_id": "b4e5f017-58be-4633-8a9b-aa46d8b8fdca",
+        "effective_at": "2025-01-01T00:00:00+08:00",
+        "id": "64e6a66d-5cb6-458c-ae81-979e4e4c5b78",
+        "name": "大腸麵線",
+        "no_ingredients": true,
+        "no_sauces": false,
+        "pending": [],
+        "revision": 1,
+        "sauce_policy": "allow_pending",
+        "status": "published",
+        "variants": [
+          {
+            "id": "64e6a66d-5cb6-458c-ae81-979e4e4c5b78",
+            "ingredients": [],
+            "name": "小碗",
+            "price": "65",
+            "route": "kitchen",
+            "sauces": [
+              {
+                "allow_extra": true,
+                "allow_omit": true,
+                "confirmed": false,
+                "id": "d0200dce-f359-4b77-9639-e56134a49c8a",
+                "name": "辣醬",
+                "quantity": null,
+                "unit": "酌量"
+              }
+            ],
+            "status": "published"
+          }
+        ],
+        "version_id": "5fb3ee99-a2e4-4ac0-9255-9b5b2e3fc711"
+      },
+      {
+        "category_id": "b4e5f017-58be-4633-8a9b-aa46d8b8fdca",
+        "effective_at": "2025-01-01T00:00:00+08:00",
+        "id": "ea5c9f87-54d6-4a60-a760-432c938c0ea5",
+        "name": "大腸麵線",
+        "no_ingredients": true,
+        "no_sauces": false,
+        "pending": [],
+        "revision": 1,
+        "sauce_policy": "allow_pending",
+        "status": "published",
+        "variants": [
+          {
+            "id": "ea5c9f87-54d6-4a60-a760-432c938c0ea5",
+            "ingredients": [],
+            "name": "大碗",
+            "price": "85",
+            "route": "kitchen",
+            "sauces": [
+              {
+                "allow_extra": true,
+                "allow_omit": true,
+                "confirmed": false,
+                "id": "d0200dce-f359-4b77-9639-e56134a49c8a",
+                "name": "辣醬",
+                "quantity": null,
+                "unit": "酌量"
+              }
+            ],
+            "status": "published"
+          }
+        ],
+        "version_id": "a6704c3f-24e2-4081-a363-83da6bcf25ff"
+      },
+      {
+        "category_id": "b4e5f017-58be-4633-8a9b-aa46d8b8fdca",
+        "effective_at": "2025-01-01T00:00:00+08:00",
+        "id": "a48d4b74-4431-459d-b60d-8727dd1951eb",
+        "name": "蚵仔麵線",
+        "no_ingredients": true,
+        "no_sauces": false,
+        "pending": [],
+        "revision": 1,
+        "sauce_policy": "allow_pending",
+        "status": "published",
+        "variants": [
+          {
+            "id": "a48d4b74-4431-459d-b60d-8727dd1951eb",
+            "ingredients": [],
+            "name": "小碗",
+            "price": "75",
+            "route": "kitchen",
+            "sauces": [
+              {
+                "allow_extra": true,
+                "allow_omit": true,
+                "confirmed": false,
+                "id": "d0200dce-f359-4b77-9639-e56134a49c8a",
+                "name": "辣醬",
+                "quantity": null,
+                "unit": "酌量"
+              }
+            ],
+            "status": "published"
+          }
+        ],
+        "version_id": "c602b2b9-5de9-4ae9-a809-929f92ce65bc"
+      },
+      {
+        "category_id": "b4e5f017-58be-4633-8a9b-aa46d8b8fdca",
+        "effective_at": "2025-01-01T00:00:00+08:00",
+        "id": "7aa1e30a-ab6a-4c73-8642-f42db3d52fa0",
+        "name": "綜合麵線",
+        "no_ingredients": true,
+        "no_sauces": false,
+        "pending": [],
+        "revision": 1,
+        "sauce_policy": "allow_pending",
+        "status": "published",
+        "variants": [
+          {
+            "id": "7aa1e30a-ab6a-4c73-8642-f42db3d52fa0",
+            "ingredients": [],
+            "name": "大碗",
+            "price": "95",
+            "route": "kitchen",
+            "sauces": [
+              {
+                "allow_extra": true,
+                "allow_omit": true,
+                "confirmed": false,
+                "id": "d0200dce-f359-4b77-9639-e56134a49c8a",
+                "name": "辣醬",
+                "quantity": null,
+                "unit": "酌量"
+              }
+            ],
+            "status": "published"
+          }
+        ],
+        "version_id": "9d322004-a3df-403c-adcf-2b66e281bd05"
+      },
+      {
+        "category_id": "b4e5f017-58be-4633-8a9b-aa46d8b8fdca",
+        "effective_at": "2025-01-01T00:00:00+08:00",
+        "id": "615b9a51-8bdf-4cff-aef1-4e204b158156",
+        "name": "清麵線",
+        "no_ingredients": true,
+        "no_sauces": false,
+        "pending": [],
+        "revision": 1,
+        "sauce_policy": "allow_pending",
+        "status": "published",
+        "variants": [
+          {
+            "id": "615b9a51-8bdf-4cff-aef1-4e204b158156",
+            "ingredients": [],
+            "name": "小碗",
+            "price": "45",
+            "route": "kitchen",
+            "sauces": [
+              {
+                "allow_extra": true,
+                "allow_omit": true,
+                "confirmed": false,
+                "id": "d0200dce-f359-4b77-9639-e56134a49c8a",
+                "name": "辣醬",
+                "quantity": null,
+                "unit": "酌量"
+              }
+            ],
+            "status": "published"
+          }
+        ],
+        "version_id": "406ddaa7-0bbf-48b9-bf70-ba514429eca0"
+      },
+      {
+        "category_id": "b4e5f017-58be-4633-8a9b-aa46d8b8fdca",
+        "effective_at": "2025-01-01T00:00:00+08:00",
+        "id": "5440bd56-f6c6-446c-a894-36dea6dd4420",
+        "name": "燙青菜",
+        "no_ingredients": true,
+        "no_sauces": false,
+        "pending": [],
+        "revision": 1,
+        "sauce_policy": "allow_pending",
+        "status": "published",
+        "variants": [
+          {
+            "id": "5440bd56-f6c6-446c-a894-36dea6dd4420",
+            "ingredients": [],
+            "name": "一份",
+            "price": "40",
+            "route": "kitchen",
+            "sauces": [
+              {
+                "allow_extra": true,
+                "allow_omit": true,
+                "confirmed": false,
+                "id": "d0200dce-f359-4b77-9639-e56134a49c8a",
+                "name": "辣醬",
+                "quantity": null,
+                "unit": "酌量"
+              }
+            ],
+            "status": "published"
+          }
+        ],
+        "version_id": "5da5d58a-69f8-491d-bd1f-ba8d6fcc795d"
+      }
+    ]
+  },
+  "exported_at": "2026-12-18T13:49:54.075330+00:00",
+  "format": "peiding-menu.v1",
+  "source_instance_id": "ceea0bef-c113-455a-994b-75b7423274f4",
+  "version": 1
+}

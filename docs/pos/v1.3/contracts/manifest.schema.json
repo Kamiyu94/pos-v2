@@ -1,0 +1,275 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "peiding-pos-erp/1.0"
+    },
+    "source_system": {
+      "const": "peiding-pos"
+    },
+    "source_instance_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "store_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9_-]{1,32}$"
+    },
+    "environment": {
+      "enum": [
+        "production",
+        "test"
+      ]
+    },
+    "export_batch_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "package_type": {
+      "enum": [
+        "provisional",
+        "closing",
+        "adjustment",
+        "non_trading"
+      ]
+    },
+    "closure_status": {
+      "enum": [
+        "normal",
+        "exception",
+        "not_applicable"
+      ]
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "exported_by_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "timezone": {
+      "const": "Asia/Taipei"
+    },
+    "currency": {
+      "const": "TWD"
+    },
+    "money_scale": {
+      "const": 100
+    },
+    "business_dates": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "date"
+      },
+      "maxItems": 366
+    },
+    "sequence_from_exclusive": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000000
+    },
+    "sequence_to_inclusive": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000000
+    },
+    "previous_package_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "closure_refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "business_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "closing_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000000
+          },
+          "cutoff_sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000000
+          },
+          "status": {
+            "enum": [
+              "normal",
+              "exception",
+              "corrected"
+            ]
+          }
+        },
+        "required": [
+          "business_date",
+          "closing_id",
+          "version",
+          "cutoff_sequence",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 366
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "captured_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "device_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "last_seen_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "pending_count": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "online",
+                  "offline_known",
+                  "missing"
+                ]
+              }
+            },
+            "required": [
+              "device_id",
+              "last_seen_at",
+              "pending_count",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 10
+        },
+        "unresolved_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 2000
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "captured_at",
+        "devices",
+        "unresolved_ids",
+        "complete"
+      ],
+      "additionalProperties": false
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "enum": [
+              "data.json",
+              "orders.csv",
+              "order_items.csv",
+              "payments_refunds.csv",
+              "cash_and_closings.csv",
+              "reconciliation.json",
+              "README.txt"
+            ]
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 67108864
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50000
+          }
+        },
+        "required": [
+          "path",
+          "bytes",
+          "sha256",
+          "rows"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 7
+    }
+  },
+  "required": [
+    "schema_version",
+    "source_system",
+    "source_instance_id",
+    "store_id",
+    "environment",
+    "export_batch_id",
+    "package_type",
+    "closure_status",
+    "created_at",
+    "exported_by_id",
+    "timezone",
+    "currency",
+    "money_scale",
+    "business_dates",
+    "sequence_from_exclusive",
+    "sequence_to_inclusive",
+    "previous_package_id",
+    "closure_refs",
+    "coverage",
+    "files"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:peiding:pos:manifest:1.0"
+}

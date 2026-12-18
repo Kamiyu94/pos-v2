@@ -1,0 +1,7 @@
+# Install once in the station's dedicated virtual environment.
+fastapi==0.168.3
+uvicorn==0.58.0
+cryptography==51.0.1
+jsonschema==4.26.0
+referencing==0.37.0
+pywin32>=311 ; sys_platform == 'win32'

@@ -1,0 +1,398 @@
+"""Offline and deployment acceptance via HTTPS, real Chromium, ephemeral POS + ERP."""
+
+import json
+import re
+import tempfile
+from pathlib import Path
+from threading import Event
+
+import pytest
+from browser_smoke import button, main
+from conftest import synthetic_erp
+
+from pos_v2.db import uid
+
+upgrade = Event()
+PASSWORD = "test-owner-password"
+
+
+def deployment(app):
+    # Simulate a second static build, without writing to the checkout.
+    async def server(scope, receive, send):
+        async def changed(msg):
+            if msg["type"] == "http.response.body" and msg.get("body"):
+                msg["body"] = re.sub(rb"'[0-9a-f]{20}'", b"'01234567890123456789'", msg["body"])
+            await send(msg)
+
+        await app(
+            scope, receive, changed if scope.get("path") == "/sw.js" and upgrade.is_set() else send
+        )
+
+    return server
+
+
+def scenario(browser, url, folder):
+    with tempfile.TemporaryDirectory() as temp, pytest.MonkeyPatch.context() as mp:
+        erp = synthetic_erp(Path(temp), mp)
+        ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1100, "height": 800})
+        page = ctx.new_page()
+        page.set_default_timeout(12500)
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        try:
+            shifts(page, url, folder, erp)
+            assert not errors, errors
+        except Exception:
+            print("errors", errors, page.locator("body").inner_text()[:1000])
+            raise
+        finally:
+            ctx.close()
+
+
+def shifts(p, url, folder, erp):
+    ctx = p.context
+
+    def click(label):
+        button(p, label).click()
+
+    def fill(name, value):
+        p.locator(f'[name="{name}"]').fill(str(value))
+
+    def shot(file):
+        p.screenshot(path=folder / (file + ".png"), full_page=True)
+
+    def ready():
+        p.locator(".product").first.wait_for()
+
+    def opening():
+        click("輸入開班現金")
+        fill(1000, 1)
+        click("確認送出")
+        ready()
+
+    def cash(amount=65):
+        p.locator(".product").filter(has_text=f"${amount}").first.click()
+        click("收款")
+        if not p.evaluate("navigator.onLine"):
+            assert p.locator("option[value=bank]").evaluate("option=>option.disabled")
+        click("確認收款")
+        p.get_by_text("本次點餐 · 0 份", exact=True).wait_for()
+
+    def handover(n):
+        p.wait_for_function("document.querySelector('#sync').hidden")
+        click("出餐進度")
+        for _ in range(n):
+            click("代完成全部")
+            click("確認交餐")
+        click("關帳")
+        click("開始盤點")
+
+    def count(units):
+        for unit, n in units.items():
+            fill(unit, n)
+        click("確認送出")
+
+    def close(num, amounts, exception=False):
+        if exception:
+            click("例外關帳")
+            fill("password", PASSWORD)
+            click("確認例外關帳")
+        else:
+            click("正常關帳")
+            click("確認關帳")
+        button(p, "輸入開班現金").wait_for()
+        if num == 1:
+            shot("export")
+        with p.expect_download() as d:
+            click("匯出本班 ERP 關帳檔（ZIP）")
+        raw = d.value.path().read_bytes()
+        pack = erp.package.inspect_package(raw)
+        m = pack["manifest"]
+        assert m["coverage"]["complete"] and not m["coverage"]["unresolved_ids"]
+        assert m["closure_status"] == ("exception" if exception else "normal")
+        data = pack["data"]
+        close = data["closing_snapshots"][0]
+        assert close["difference_minor"] == (-75000 if exception else 0)
+        if exception:
+            assert close["exceptions"][0]["reason"] == "已核對現金短少"
+            with pytest.raises(ValueError, match="正常關帳"):
+                erp.package.normalize_order(pack, data["order_snapshots"][0])
+        else:
+            assert [
+                erp.package.normalize_order(pack, o)["gross"] for o in data["order_snapshots"]
+            ] == amounts
+        print(
+            "PASS shift",
+            num,
+            m["closure_status"],
+            "difference_minor",
+            close["difference_minor"],
+            "ERP inspect + normalization policy",
+        )
+        return data
+
+    def rows():
+        return p.evaluate("async()=> (await import('/outbox.js?v=3')).rows()")
+
+    def offline():
+        ctx.set_offline(True)
+        p.locator("#sync").get_by_text("僅收現金", exact=False).wait_for()
+
+    def invalidate_storage():
+        p.evaluate("Object.defineProperty(window,'indexedDB',{value:undefined,configurable:true})")
+
+    def restore_storage():
+        p.evaluate("delete window.indexedDB")
+
+    p.goto(url)
+    fill("password", PASSWORD)
+    click("登入")
+    click("菜單")
+    click("匯入 ERP 菜單")
+    p.locator("input[type=file]").set_input_files(
+        {
+            "name": "menu.json",
+            "mimeType": "application/json",
+            "buffer": json.dumps(erp.doc).encode(),
+        }
+    )
+    shot("menu")
+    with p.expect_download() as d:
+        click("套用菜單")
+    receipt = json.loads(d.value.path().read_bytes())
+    erp.service.menu_receipt(erp.admin, {"receipt": receipt})
+    p.wait_for_function("!!navigator.serviceWorker.controller")
+    print("PASS real ERP export_menu -> file upload -> menu_receipt; SW active")
+    click("點餐")
+    opening()
+    p.locator(".product").filter(has_text="$65").click()
+    p.get_by_text("本次點餐 · 1 份", exact=True).wait_for()
+    p.reload()
+    p.get_by_text("本次點餐 · 1 份", exact=True).wait_for()
+    # Both tabs share the draft. The stale confirmation cannot pay for a changed cart.
+    click("收款")
+    other = ctx.new_page()
+    other.goto(url)
+    button(other, "再一份").click()
+    other.get_by_text("本次點餐 · 2 份", exact=True).wait_for()
+    click("確認收款")
+    p.locator("#form .error").get_by_text("其他分頁", exact=False).wait_for()
+    click("返回")
+    assert not rows() and not ctx.request.get(url + "/api/state").json()["orders"]
+    button(other, "移除").click()
+    p.get_by_text("本次點餐 · 1 份", exact=True).wait_for()
+    other.close()
+    print("PASS stale confirmation from a second tab rejected without payment")
+    click("關帳")
+    click("返回點餐")
+    click("清空")
+    p.locator("#yes").click()
+    p.get_by_text("本次點餐 · 0 份", exact=True).wait_for()
+    cash()
+    handover(1)
+    # Lose access after opening the dialog. Never send a guessed count.
+    requests = []
+    p.on("request", lambda r: requests.append(r.url))
+    invalidate_storage()
+    click("確認送出")
+    p.locator("#form .error").get_by_text("狀態未知", exact=False).wait_for()
+    assert url + "/api/shifts/count" not in requests
+    restore_storage()
+    click("返回")
+    p.reload()
+    click("關帳")
+    click("開始盤點")
+    count({1000: 1, 50: 1, 10: 1, 5: 1})
+    click("正常關帳")
+    invalidate_storage()
+    click("確認關帳")
+    p.locator("#form .error").get_by_text("狀態未知", exact=False).wait_for()
+    assert url + "/api/shifts/close" not in requests
+    restore_storage()
+    click("返回")
+    p.reload()
+    click("關帳")
+    print(
+        "PASS draft reload + cancellation; unavailable IndexedDB blocked count and close at submit"
+    )
+    close(1, [6500])
+    opening()
+    offline()
+    cash()
+    cash(85)
+    first = rows()
+    assert len(first) == 2
+    assert [r["snapshot"][0]["base_minor"] for r in first] == [6500, 8500]
+    for r in first:
+        assert r["snapshot"][0]["catalog_version_id"] == r["body"]["lines"][0]["catalog_version_id"]
+    p.reload()
+    ready()
+    assert rows() == first
+    assert p.evaluate("fetch('/api/state').then(()=>false,()=>true)")
+    click("關帳")
+    click("檢視未同步訂單")
+    assert p.locator("article").count() == 2
+    shot("offline")
+    sent = []
+
+    def record(r):
+        if r.url == url + "/api/payments":
+            sent.append(r.post_data_json)
+
+    p.on("request", record)
+    ctx.set_offline(False)
+    p.wait_for_function("document.querySelector('#sync').hidden")
+    assert not rows() and sent == [r["body"] for r in first]
+    assert [o["id"] for o in ctx.request.get(url + "/api/state").json()["orders"]] == [
+        r["body"]["order_id"] for r in first
+    ]
+    print("PASS two offline payments -> offline reload -> exact ordered replay and acknowledgments")
+    handover(2)
+    count({1000: 1})
+    p.get_by_text("差額 $-150", exact=True).wait_for()
+    shot("blind-count")
+    click("重新覆點（限一次）")
+    count({1000: 1, 100: 1, 50: 1})
+    button(p, "正常關帳").wait_for()
+    shot("recount")
+    data = close(2, [6500, 8500])
+    counts = [e["payload"] for e in data["events"] if e["event_type"] == "cash_counted"]
+    assert len(counts) == 2 and counts[1]["previous_count_id"] == counts[0]["count_id"]
+    opening()
+    cash()
+    handover(1)
+    count({100: 3, 10: 1, 5: 1})
+    click("查核並核准差額")
+    fill("reason", "已核對現金短少")
+    fill("password", PASSWORD)
+    click("核准差額")
+    button(p, "例外關帳").wait_for()
+    shot("exception")
+    close(3, [6500], True)
+    click("報表")
+    p.locator(".summary").nth(2).wait_for()
+    assert p.locator(".summary").count() == 3
+    shot("reports")
+    click("點餐")
+    opening()
+    print("PASS daily report + shift 4 opened")
+    offline()
+    cash()
+    row = rows()[0]
+    body = row["body"]
+    stock = {
+        "shift_id": body["shift_id"],
+        "command_id": uid(),
+        "sku_id": body["lines"][0]["sku_id"],
+        "unavailable": True,
+    }
+    assert ctx.request.post(url + "/api/availability", headers={"Origin": url}, data=stock).ok
+    ctx.set_offline(False)
+    p.locator("#sync").get_by_text("待人工處理", exact=False).wait_for()
+    click("關帳")
+    click("檢視未同步訂單")
+    assert rows()[0]["error"] == "SOLD_OUT"
+    assert p.evaluate("""async()=> {
+      const q=await import('/outbox.js?v=3')
+      const state=await (await fetch('/api/state')).json()
+      try { await q.guardCount(state,()=>{throw Error('sent')}) }
+      catch(e){return e.message.includes('1 筆未同步')}
+    }""")
+    shot("review")
+    upgrade.set()
+    p.evaluate("async()=>{const r=await navigator.serviceWorker.ready;await r.update()}")
+    p.get_by_text("有新版可用，請重新載入", exact=True).wait_for()
+    click("重新載入")
+    p.locator("#update small").get_by_text("請先處理", exact=False).wait_for()
+    assert rows()[0]["body"] == body
+    shot("update-blocked")
+    click("店主核對原價")
+    fill("reason", "已確認供餐及款項")
+    fill("password", PASSWORD)
+    click("核准補登")
+    p.wait_for_function("document.querySelector('#sync').hidden")
+    p.locator("dialog").wait_for(state="hidden")
+    assert not rows()
+    shot("update")
+    with p.expect_navigation():
+        click("重新載入")
+    ready()
+    keys = p.evaluate(
+        """async()=>Promise.all((await caches.keys()).map(async n=>[n,(await (await caches.open(n)).keys()).map(r=>r.url)]))"""
+    )
+    assert len(keys) == 1 and keys[0][0].endswith("01234567890123456789")
+    assert len(keys[0][1]) == 8 and all("/api/" not in path for path in keys[0][1])
+    print(
+        "PASS SOLD_OUT held -> owner review; update guarded, switched and pruned old shell; zero API cache entries"
+    )
+    # A real Phase 2 request was committed, but its reply was lost before upgrade.
+    state = ctx.request.get(url + "/api/state").json()
+    sku = next(m for m in state["menu"] if m["price_minor"] == 8500)
+    legacy = dict(
+        body,
+        command_id=uid(),
+        order_id=uid(),
+        tendered_minor=10000,
+        expected_minor=8500,
+        lines=[
+            dict(
+                body["lines"][0], sku_id=sku["sku_id"], catalog_version_id=sku["catalog_version_id"]
+            )
+        ],
+    )
+    del legacy["captured_at"]
+    assert ctx.request.post(url + "/api/payments", headers={"Origin": url}, data=legacy).ok
+    p.evaluate(
+        "([id,cmd])=>localStorage.setItem('pos.pending.'+id,JSON.stringify(cmd))",
+        [state["actor"]["id"], legacy],
+    )
+
+    def wrong_ack(route):
+        reply = route.fetch()
+        assert route.request.post_data_json == legacy
+        route.fulfill(json=dict(reply.json(), order_id=uid()))
+
+    p.route("**/api/payments", wrong_ack, times=1)
+    p.reload()
+    p.locator("#sync").get_by_text("待人工處理", exact=False).wait_for()
+    (migrated,) = rows()
+    assert migrated["error"] == "ACK_MISMATCH" and migrated["body"] == legacy
+    assert p.evaluate("localStorage.length") == 0
+    click("同步清單")
+    click("重送原單")
+    p.wait_for_function("document.querySelector('#sync').hidden")
+    assert not rows()
+    assert len(ctx.request.get(url + "/api/state").json()["orders"]) == 2
+    print("PASS Phase 2 migration, mismatched acknowledgment retained, exact retry reconciled once")
+    click("回到點餐")
+    # Two more real commands with injected deterministic rejection responses.
+    offline()
+    cash(85)
+    cash(85)
+    before = rows()
+
+    def reject(route):
+        code = (
+            "MENU_CHANGED"
+            if route.request.post_data_json == before[0]["body"]
+            else "IDEMPOTENCY_CONFLICT"
+        )
+        route.fulfill(status=409, json={"error": code})
+
+    p.route("**/api/payments", reject)
+    ctx.set_offline(False)
+    p.locator("#sync").get_by_text("2 筆待人工處理", exact=False).wait_for()
+    p.reload()
+    click("同步清單")
+    assert [r["error"] for r in rows()] == ["MENU_CHANGED", "IDEMPOTENCY_CONFLICT"]
+    assert [r["body"] for r in rows()] == [r["body"] for r in before]
+    button(p, "店主核對原價").wait_for()
+    assert p.get_by_role("button", name="店主核對原價").count() == 1
+    shot("conflict")
+    print(
+        "PASS injected MENU_CHANGED + IDEMPOTENCY_CONFLICT persisted across reload; no auto replacement"
+    )
+
+
+if __name__ == "__main__":
+    main(scenario, deployment)

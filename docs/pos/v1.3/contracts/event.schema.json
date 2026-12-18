@@ -1,0 +1,3171 @@
+{
+  "type": "object",
+  "properties": {
+    "source_system": {
+      "const": "peiding-pos"
+    },
+    "source_instance_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "store_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9_-]{1,32}$"
+    },
+    "environment": {
+      "enum": [
+        "production",
+        "test"
+      ]
+    },
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "event_seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000000000
+    },
+    "source_row_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "event_type": {
+      "enum": [
+        "catalog_published",
+        "campaign_published",
+        "campaign_stopped",
+        "availability_changed",
+        "day_opened",
+        "shift_opened",
+        "shift_closed",
+        "order_placed",
+        "order_revised",
+        "order_cancelled",
+        "payment_confirmed",
+        "payment_corrected",
+        "refund_approved",
+        "refund_delivered",
+        "refund_uncertain",
+        "refund_resolved",
+        "refund_voided",
+        "kitchen_received",
+        "item_started",
+        "item_paused",
+        "item_completed",
+        "item_reopened",
+        "drink_ready",
+        "drink_reopened",
+        "order_handed_over",
+        "handover_reopened",
+        "consumption_recorded",
+        "remedy_created",
+        "remedy_completed",
+        "expense_recorded",
+        "expense_corrected",
+        "cash_moved",
+        "cash_exchanged",
+        "cash_counted",
+        "cash_difference_recorded",
+        "reserve_moved",
+        "closing_recorded",
+        "closing_corrected",
+        "offline_reconciled"
+      ]
+    },
+    "event_version": {
+      "const": 1
+    },
+    "entity_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "entity_revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    },
+    "business_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "synced_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "original_sale_business_date": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cash_business_date": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cash_occurred_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "actor_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "authorized_by_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "shift_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cash_custody_shift_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "device_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "offline_session_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "original_event_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "correction_reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 500
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "effects": {
+      "$ref": "#/$defs/effects"
+    },
+    "body_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "payload": {}
+  },
+  "required": [
+    "source_system",
+    "source_instance_id",
+    "store_id",
+    "environment",
+    "event_id",
+    "event_seq",
+    "source_row_id",
+    "event_type",
+    "event_version",
+    "entity_id",
+    "entity_revision",
+    "business_date",
+    "occurred_at",
+    "created_at",
+    "synced_at",
+    "original_sale_business_date",
+    "cash_business_date",
+    "cash_occurred_at",
+    "actor_id",
+    "authorized_by_id",
+    "shift_id",
+    "cash_custody_shift_id",
+    "device_id",
+    "offline_session_id",
+    "original_event_id",
+    "correction_reason",
+    "effects",
+    "body_sha256",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:peiding:pos:event:1.0",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "money": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000000
+    },
+    "yuan": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000000,
+      "multipleOf": 100
+    },
+    "quantity": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$",
+      "maxLength": 24
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "amount": {
+      "type": "object",
+      "properties": {
+        "amount_minor": {
+          "$ref": "#/$defs/money"
+        },
+        "account": {
+          "enum": [
+            "cash",
+            "bank",
+            "other"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "in",
+            "out"
+          ]
+        },
+        "custody_shift_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "purpose": {
+          "enum": [
+            "sale",
+            "refund",
+            "expense",
+            "capital",
+            "closing_withdrawal",
+            "difference_reserve",
+            "transfer"
+          ]
+        }
+      },
+      "required": [
+        "amount_minor",
+        "account",
+        "direction",
+        "custody_shift_id",
+        "purpose"
+      ],
+      "additionalProperties": false
+    },
+    "quantity_fact": {
+      "type": "object",
+      "properties": {
+        "ingredient_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "kind": {
+          "enum": [
+            "measured",
+            "range",
+            "theoretical",
+            "unknown"
+          ]
+        },
+        "minimum": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$",
+              "maxLength": 24
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maximum": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$",
+              "maxLength": 24
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actual": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$",
+              "maxLength": 24
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "basis": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "ingredient_id",
+        "unit",
+        "kind",
+        "minimum",
+        "maximum",
+        "actual",
+        "basis"
+      ],
+      "additionalProperties": false
+    },
+    "addon": {
+      "type": "object",
+      "properties": {
+        "addon_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "version_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "unit_price_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        }
+      },
+      "required": [
+        "addon_id",
+        "version_id",
+        "name",
+        "count",
+        "unit_price_minor"
+      ],
+      "additionalProperties": false
+    },
+    "sauce": {
+      "type": "object",
+      "properties": {
+        "sauce_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "level": {
+          "enum": [
+            "none",
+            "less",
+            "normal",
+            "extra"
+          ]
+        }
+      },
+      "required": [
+        "sauce_id",
+        "level"
+      ],
+      "additionalProperties": false
+    },
+    "item": {
+      "type": "object",
+      "properties": {
+        "item_instance_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "sku_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "catalog_version_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "size": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "base_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "addons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/addon"
+          },
+          "maxItems": 20
+        },
+        "sauces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sauce"
+          },
+          "maxItems": 30
+        },
+        "operating_quantities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quantity_fact"
+          },
+          "maxItems": 40
+        },
+        "consent_substitution": {
+          "type": "boolean"
+        },
+        "substitution_from": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "substitution_to": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "discount_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "due_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "gift": {
+          "type": "boolean"
+        },
+        "content_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "route": {
+          "enum": [
+            "kitchen",
+            "cashier_drink"
+          ]
+        },
+        "preparation_state": {
+          "enum": [
+            "unsent",
+            "queued",
+            "acknowledged",
+            "started",
+            "paused",
+            "completed",
+            "cancelled"
+          ]
+        },
+        "received_revision": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "promotion_selection": {
+          "enum": [
+            "none",
+            "gift",
+            "offer"
+          ]
+        }
+      },
+      "required": [
+        "item_instance_id",
+        "position",
+        "sku_id",
+        "catalog_version_id",
+        "name",
+        "size",
+        "base_minor",
+        "addons",
+        "sauces",
+        "operating_quantities",
+        "consent_substitution",
+        "substitution_from",
+        "substitution_to",
+        "note",
+        "discount_minor",
+        "due_minor",
+        "gift",
+        "content_revision",
+        "route",
+        "preparation_state",
+        "received_revision",
+        "cancelled",
+        "promotion_selection"
+      ],
+      "additionalProperties": false
+    },
+    "catalog_entry": {
+      "type": "object",
+      "properties": {
+        "sku_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "product_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "category_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "version_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "size": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "route": {
+          "enum": [
+            "kitchen",
+            "cashier_drink"
+          ]
+        },
+        "price_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "effective_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "operating_quantities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quantity_fact"
+          },
+          "maxItems": 40
+        },
+        "sauces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sauce"
+          },
+          "maxItems": 30
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sku_id",
+        "product_id",
+        "category_id",
+        "version_id",
+        "name",
+        "size",
+        "route",
+        "price_minor",
+        "effective_at",
+        "operating_quantities",
+        "sauces",
+        "active"
+      ],
+      "additionalProperties": false
+    },
+    "order": {
+      "type": "object",
+      "properties": {
+        "order_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "business_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "pickup_number": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "state": {
+          "enum": [
+            "draft",
+            "pending_payment",
+            "placed",
+            "paid_exception",
+            "part_cancelled",
+            "cancelled",
+            "closed"
+          ]
+        },
+        "payment_method": {
+          "enum": [
+            "cash",
+            "bank"
+          ]
+        },
+        "gross_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "discount_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "due_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000,
+          "multipleOf": 100
+        },
+        "campaign_version_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          },
+          "maxItems": 200
+        },
+        "payment_state": {
+          "enum": [
+            "unconfirmed",
+            "pending_bank",
+            "confirmed",
+            "paid_exception"
+          ]
+        },
+        "handover_state": {
+          "enum": [
+            "unready",
+            "ready",
+            "handed_over",
+            "uncertain"
+          ]
+        },
+        "sync_state": {
+          "enum": [
+            "local",
+            "pending",
+            "synced",
+            "quarantined"
+          ]
+        },
+        "received_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "refund_reserved_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "refund_delivered_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        }
+      },
+      "required": [
+        "order_id",
+        "business_date",
+        "pickup_number",
+        "revision",
+        "state",
+        "payment_method",
+        "gross_minor",
+        "discount_minor",
+        "due_minor",
+        "campaign_version_id",
+        "items",
+        "payment_state",
+        "handover_state",
+        "sync_state",
+        "received_minor",
+        "refund_reserved_minor",
+        "refund_delivered_minor"
+      ],
+      "additionalProperties": false
+    },
+    "calculation": {
+      "type": "object",
+      "properties": {
+        "confirmed_receipts_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "delivered_refunds_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "reserved_refunds_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "prior_due_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "remaining_due_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "refund_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "extra_due_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "campaign_version_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason_kind": {
+          "enum": [
+            "customer",
+            "store"
+          ]
+        },
+        "decision_note": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "confirmed_receipts_minor",
+        "delivered_refunds_minor",
+        "reserved_refunds_minor",
+        "prior_due_minor",
+        "remaining_due_minor",
+        "refund_minor",
+        "extra_due_minor",
+        "campaign_version_id",
+        "reason_kind",
+        "decision_note"
+      ],
+      "additionalProperties": false
+    },
+    "denomination": {
+      "type": "object",
+      "properties": {
+        "denomination_minor": {
+          "enum": [
+            100,
+            500,
+            1000,
+            5000,
+            10000,
+            20000,
+            50000,
+            100000,
+            200000
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "denomination_minor",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "count": {
+      "type": "object",
+      "properties": {
+        "count_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "denominations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/denomination"
+          },
+          "maxItems": 9
+        },
+        "total_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "phase": {
+          "enum": [
+            "opening",
+            "handover",
+            "closing",
+            "recount"
+          ]
+        },
+        "previous_count_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "count_id",
+        "denominations",
+        "total_minor",
+        "phase",
+        "previous_count_id"
+      ],
+      "additionalProperties": false
+    },
+    "exception": {
+      "type": "object",
+      "properties": {
+        "exception_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "enum": [
+            "uncollected",
+            "bank_pending",
+            "refund_uncertain",
+            "unsynced",
+            "device_missing",
+            "cash_difference",
+            "other"
+          ]
+        },
+        "entity_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "amount_minor": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "responsible_actor_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "due_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "resolved": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "exception_id",
+        "kind",
+        "entity_id",
+        "amount_minor",
+        "responsible_actor_id",
+        "due_at",
+        "reason",
+        "resolved"
+      ],
+      "additionalProperties": false
+    },
+    "closing": {
+      "type": "object",
+      "properties": {
+        "closing_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "status": {
+          "enum": [
+            "normal",
+            "exception",
+            "corrected"
+          ]
+        },
+        "opening_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "expected_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "actual_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "difference_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "retained_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "withdrawn_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "reserve_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "exceptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/exception"
+          },
+          "maxItems": 1000
+        },
+        "supersedes_closing_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "closing_id",
+        "version",
+        "status",
+        "opening_minor",
+        "expected_minor",
+        "actual_minor",
+        "difference_minor",
+        "retained_minor",
+        "withdrawn_minor",
+        "reserve_minor",
+        "count",
+        "exceptions",
+        "supersedes_closing_id"
+      ],
+      "additionalProperties": false
+    },
+    "effects": {
+      "type": "object",
+      "properties": {
+        "revenue_delta_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "cash_delta_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "bank_delta_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "refund_payable_delta_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "inventory": {
+          "enum": [
+            "none",
+            "pending",
+            "measured",
+            "theoretical",
+            "historical_only"
+          ]
+        }
+      },
+      "required": [
+        "revenue_delta_minor",
+        "cash_delta_minor",
+        "bank_delta_minor",
+        "refund_payable_delta_minor",
+        "inventory"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "catalog_published"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "catalog_version_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "effective_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "supersedes_version_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/catalog_entry"
+                },
+                "maxItems": 200
+              }
+            },
+            "required": [
+              "catalog_version_id",
+              "effective_at",
+              "supersedes_version_id",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "campaign_published"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "campaign_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "version_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "rule_document_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "rule_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "effective_from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "effective_until": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "campaign_id",
+              "version_id",
+              "rule_document_id",
+              "rule_sha256",
+              "effective_from",
+              "effective_until"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "campaign_stopped"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "campaign_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "version_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "campaign_id",
+              "version_id",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "availability_changed"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "ingredient_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sku_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "unavailable": {
+                "type": "boolean"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              }
+            },
+            "required": [
+              "ingredient_id",
+              "sku_id",
+              "unavailable",
+              "revision"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "day_opened"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "day_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "calendar_version_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "day_id",
+              "calendar_version_id"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "shift_opened"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "shift_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "enum": [
+                  "sales",
+                  "non_trading"
+                ]
+              },
+              "custodian_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "count": {
+                "$ref": "#/$defs/count"
+              }
+            },
+            "required": [
+              "shift_id",
+              "kind",
+              "custodian_id",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "shift_closed"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "shift_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "count": {
+                "$ref": "#/$defs/count"
+              },
+              "difference_minor": {
+                "type": "integer",
+                "minimum": -100000000000,
+                "maximum": 100000000000
+              }
+            },
+            "required": [
+              "shift_id",
+              "count",
+              "difference_minor"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "order_placed"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order": {
+                "$ref": "#/$defs/order"
+              },
+              "quote_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "order",
+              "quote_id"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "order_revised"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "before_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "order": {
+                "$ref": "#/$defs/order"
+              },
+              "affected_item_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 200
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "before_revision",
+              "order",
+              "affected_item_ids",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "order_cancelled"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "item_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 200
+              },
+              "calculation": {
+                "$ref": "#/$defs/calculation"
+              },
+              "refund_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "order_id",
+              "item_ids",
+              "calculation",
+              "refund_id"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "payment_confirmed"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "payment_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "movement": {
+                "$ref": "#/$defs/amount"
+              },
+              "tendered_minor": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "change_minor": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bank_suffix": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9]{4,5}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bank_observed_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "payment_state": {
+                "enum": [
+                  "confirmed",
+                  "paid_exception"
+                ]
+              }
+            },
+            "required": [
+              "order_id",
+              "payment_id",
+              "movement",
+              "tendered_minor",
+              "change_minor",
+              "bank_suffix",
+              "bank_observed_at",
+              "payment_state"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "payment_corrected"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "original_payment_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "replacement_payment_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "movement": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/amount"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "order_id",
+              "original_payment_id",
+              "replacement_payment_id",
+              "movement",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "refund_approved"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "refund_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "item_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 200
+              },
+              "calculation": {
+                "$ref": "#/$defs/calculation"
+              }
+            },
+            "required": [
+              "order_id",
+              "refund_id",
+              "item_ids",
+              "calculation"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "refund_delivered"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "refund_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "movement": {
+                "$ref": "#/$defs/amount"
+              },
+              "delivery_confirmed_by": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "order_id",
+              "refund_id",
+              "movement",
+              "delivery_confirmed_by"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "refund_uncertain"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "refund_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "reserved_minor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000000000
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "order_id",
+              "refund_id",
+              "reserved_minor",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "refund_resolved"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "refund_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "outcome": {
+                "enum": [
+                  "already_delivered",
+                  "not_delivered",
+                  "void"
+                ]
+              },
+              "related_delivery_event_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "order_id",
+              "refund_id",
+              "outcome",
+              "related_delivery_event_id",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "refund_voided"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "refund_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "reversed_cancellation_event_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "restored_due_minor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000000000
+              },
+              "released_minor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000000000
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "order_id",
+              "refund_id",
+              "reversed_cancellation_event_id",
+              "restored_due_minor",
+              "released_minor",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "kitchen_received"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "order_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "item_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 200
+              },
+              "manual_handoff": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "order_id",
+              "order_revision",
+              "item_ids",
+              "manual_handoff"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "item_started"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "item_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "content_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              }
+            },
+            "required": [
+              "order_id",
+              "item_id",
+              "content_revision"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "item_paused"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "item_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "content_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "order_id",
+              "item_id",
+              "content_revision",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "item_completed"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "item_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "content_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "checked": {
+                "const": true
+              }
+            },
+            "required": [
+              "order_id",
+              "item_id",
+              "content_revision",
+              "checked"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "item_reopened"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "item_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "content_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "order_id",
+              "item_id",
+              "content_revision",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "drink_ready"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "item_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "content_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "checked": {
+                "const": true
+              }
+            },
+            "required": [
+              "order_id",
+              "item_id",
+              "content_revision",
+              "checked"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "drink_reopened"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "item_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "content_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "order_id",
+              "item_id",
+              "content_revision",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "order_handed_over"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "order_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "checked": {
+                "const": true
+              }
+            },
+            "required": [
+              "order_id",
+              "order_revision",
+              "checked"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "handover_reopened"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "original_handover_event_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "actually_uncollected": {
+                "const": true
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "order_id",
+              "original_handover_event_id",
+              "actually_uncollected",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "consumption_recorded"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "item_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "consumption_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "enum": [
+                  "normal",
+                  "wrong_added",
+                  "replacement",
+                  "remake",
+                  "waste",
+                  "adjustment"
+                ]
+              },
+              "facts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/quantity_fact"
+                },
+                "maxItems": 40
+              },
+              "prior_consumption_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "order_id",
+              "item_id",
+              "consumption_id",
+              "kind",
+              "facts",
+              "prior_consumption_id",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "remedy_created"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "remedy_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "enum": [
+                  "missing_ingredient",
+                  "remake"
+                ]
+              },
+              "item_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 200
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "order_id",
+              "remedy_id",
+              "kind",
+              "item_ids",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "remedy_completed"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "remedy_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "consumption_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 200
+              },
+              "checked": {
+                "const": true
+              }
+            },
+            "required": [
+              "order_id",
+              "remedy_id",
+              "consumption_ids",
+              "checked"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "expense_recorded"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "expense_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "category": {
+                "enum": [
+                  "ingredient_purchase",
+                  "shop_meal",
+                  "shop_drink",
+                  "other_business"
+                ]
+              },
+              "movement": {
+                "$ref": "#/$defs/amount"
+              },
+              "purpose": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "counterparty": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "attachment_hashes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "maxItems": 10
+              },
+              "no_receipt_reason": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "inventory_receipt_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "expense_id",
+              "category",
+              "movement",
+              "purpose",
+              "counterparty",
+              "attachment_hashes",
+              "no_receipt_reason",
+              "inventory_receipt_id"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "expense_corrected"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "expense_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "original_expense_event_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "replacement_expense_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "expense_id",
+              "original_expense_event_id",
+              "replacement_expense_id",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "cash_moved"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "movement_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "from_account": {
+                "enum": [
+                  "drawer",
+                  "reserve",
+                  "owner_business",
+                  "bank"
+                ]
+              },
+              "to_account": {
+                "enum": [
+                  "drawer",
+                  "reserve",
+                  "owner_business",
+                  "bank"
+                ]
+              },
+              "amount_minor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000000000
+              },
+              "purpose": {
+                "enum": [
+                  "capital",
+                  "closing_withdrawal",
+                  "reserve_transfer",
+                  "business_transfer"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "movement_id",
+              "from_account",
+              "to_account",
+              "amount_minor",
+              "purpose",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "cash_exchanged"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "exchange_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "before_denominations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/denomination"
+                },
+                "maxItems": 9
+              },
+              "after_denominations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/denomination"
+                },
+                "maxItems": 9
+              },
+              "total_minor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000000000
+              }
+            },
+            "required": [
+              "exchange_id",
+              "before_denominations",
+              "after_denominations",
+              "total_minor"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "cash_counted"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/count"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "cash_difference_recorded"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "difference_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "count_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "difference_minor": {
+                "type": "integer",
+                "minimum": -100000000000,
+                "maximum": 100000000000
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "resolution": {
+                "enum": [
+                  "investigating",
+                  "unknown_after_check",
+                  "approved_short",
+                  "approved_over"
+                ]
+              }
+            },
+            "required": [
+              "difference_id",
+              "count_id",
+              "difference_minor",
+              "reason",
+              "resolution"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "reserve_moved"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "reserve_movement_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "difference_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "direction": {
+                "enum": [
+                  "in",
+                  "out"
+                ]
+              },
+              "amount_minor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000000000
+              },
+              "purpose": {
+                "enum": [
+                  "retain_over",
+                  "cover_short",
+                  "transfer"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "reserve_movement_id",
+              "difference_id",
+              "direction",
+              "amount_minor",
+              "purpose",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "closing_recorded"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/closing"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "closing_corrected"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "original_closing_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "closing": {
+                "$ref": "#/$defs/closing"
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "original_closing_id",
+              "closing",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "offline_reconciled"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "offline_session_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "grant_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "first_counter": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000000000
+              },
+              "last_counter": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000000000
+              },
+              "event_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 2000
+              },
+              "paper_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2000
+              },
+              "unresolved_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 2000
+              }
+            },
+            "required": [
+              "offline_session_id",
+              "grant_id",
+              "first_counter",
+              "last_counter",
+              "event_ids",
+              "paper_count",
+              "unresolved_ids"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

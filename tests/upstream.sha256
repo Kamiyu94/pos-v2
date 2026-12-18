@@ -1,0 +1,9 @@
+9d9f2718049c80e071fbb36ea16bf01a449e7cc0fd5f976308801d3b32a337dd  ../peiding/menu.py
+7a0dc7a6c18f37e821def481261fe48f69004b8e977b3992817e474fbb4bee31  ../peiding/pos_package.py
+30333234d1e040adb5500d3e809d7d292f66e5a12b80ea0cf9f63ee85ff2d4a3  ../peiding/db.py
+5f6dd9319c8ce17b4be145ab807d08f5ed8aea640dc5b57924cb4346ddf56f24  ../peiding/backoffice.py
+0c770a420eb5fbde796013e64712227522e6b95dec841b3542a19a0caa49f850  ../output/pos-delivery-094-r2-winfix2-20261218/repo/source/peiding_pos/exporter.py
+96fba0c28f4f3765f56c02964f918d25f685f773667edae25ac1dff5337dca5c  ../output/pos-delivery-094-r2-winfix2-20261218/repo/source/peiding_pos/erp_adapter.py
+d685cf98d74e3cd11b023e08d6bda1bd1128fd60221c22e85ceed491134e03da  ../output/pos-delivery-094-r2-winfix2-20261218/repo/source/peiding_pos/posting.py
+d4c1feb9356fd4c681634b84eba62424341b3e37b55ccfcfd4055b7b4cb17b2d  ../output/pos-delivery-094-r2-winfix2-20261218/repo/source/peiding_pos/pricing.py
+077094214611d137f8d91804d78ace4cec321cc429efb3c54bc00705adf59e97  ../output/pos-delivery-094-r2-winfix2-20261218/repo/source/peiding_pos/domain.py

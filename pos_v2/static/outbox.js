@@ -1,0 +1,265 @@
+// All financial operations wait for transaction completion, not just IDB request success.
+const name = 'peiding-pos-v2'
+const sessionKey = 'cashier-session'
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(name) : null
+export const onChange = (callback) => {
+  if (channel) channel.onmessage = callback
+}
+export const notifyTabs = () => channel?.postMessage('changed')
+export const unavailable = () => new Error('無法讀取本機訂單，狀態未知。請勿清除資料或重複收款。')
+
+export function lock(fn, kind = 'cashier') {
+  if (!navigator.locks) throw unavailable()
+  return navigator.locks.request(name + '-' + kind, fn)
+}
+
+function open() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(name, 1)
+    request.onupgradeneeded = () => {
+      const db = request.result
+      const queue = db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true })
+      queue.createIndex('command', 'body.command_id', { unique: true })
+      queue.createIndex('order', 'body.order_id', { unique: true })
+      db.createObjectStore('meta')
+      db.createObjectStore('drafts')
+    }
+    request.onblocked = request.onerror = () => reject(unavailable())
+    request.onsuccess = () => resolve(request.result)
+  })
+}
+
+async function transaction(stores, mode, run) {
+  let db
+  try {
+    db = await open()
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(stores, mode, { durability: 'strict' })
+      let result
+      tx.oncomplete = () => resolve(result?.result)
+      tx.onabort = tx.onerror = () => reject(unavailable())
+      try {
+        result = run(...stores.map((n) => tx.objectStore(n)))
+      } catch {
+        tx.abort()
+        reject(unavailable())
+      }
+    })
+  } catch {
+    throw unavailable()
+  } finally {
+    db?.close()
+  }
+}
+
+const read = (store, key) => transaction([store], 'readonly', (s) => s.get(key))
+const meta = (key, data) => transaction(['meta'], 'readwrite', (s) => s.put(data, key))
+export const rows = () => transaction(['outbox'], 'readonly', (s) => s.getAll())
+export const draft = async (id) => (await read('drafts', id)) || { cart: [], version: null }
+export async function pending() {
+  const count = await transaction(['outbox'], 'readonly', (s) => s.count())
+  if (!Number.isSafeInteger(count)) throw unavailable()
+  return count
+}
+export async function readyToUpdate() {
+  if (Object.keys(localStorage).some((k) => k.startsWith('pos.pending.')) || (await pending()))
+    return false
+  return (await transaction(['drafts'], 'readonly', (s) => s.count())) === 0
+}
+
+export async function invalidate() {
+  sessionStorage.removeItem(sessionKey)
+  await lock(() => meta('cashier', null))
+  notifyTabs()
+}
+
+export async function remember(s, confirmState) {
+  // No session cookie, financial reports, history or raw API response are cached.
+  const { actor, shift_id, menu, addons, counted, expires_at } = s
+  const prior = await read('meta', 'cashier')
+  if (
+    prior?.actor.id === actor.id &&
+    prior?.cursor &&
+    prior.cursor.split('-').some((n, i) => i < 3 && Number(n) > Number(s.cursor.split('-')[i]))
+  )
+    throw unavailable()
+  // A different tab may have fetched its snapshot just before guardCount acquired the lock.
+  if (prior?.frozen && !counted && prior.shift_id === shift_id) {
+    const fresh = await confirmState()
+    if (
+      fresh.counted ||
+      fresh.shift_id !== shift_id ||
+      fresh.cursor !== s.cursor ||
+      fresh.actor.id !== actor.id
+    )
+      throw unavailable()
+  }
+  const tag =
+    prior?.actor.id === actor.id && prior.expires_at === expires_at ? prior.tag : crypto.randomUUID()
+  const snapshot = { tag, actor, shift_id, menu, addons, counted, expires_at, cursor: s.cursor }
+  if (
+    prior?.frozen ||
+    prior?.tag !== tag ||
+    prior.cursor !== s.cursor ||
+    JSON.stringify(prior.menu) !== JSON.stringify(menu)
+  )
+    await meta('cashier', snapshot)
+  sessionStorage.setItem(sessionKey, tag)
+  // Upgrade the old single outstanding command without changing its request hash.
+  const legacy = 'pos.pending.' + actor.id
+  const raw = localStorage.getItem(legacy)
+  if (raw !== null) {
+    let body
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      throw unavailable()
+    }
+    if (!body?.command_id || !body.order_id || !body.shift_id || !body.lines?.length) throw unavailable()
+    const old = (await rows()).find((r) => r.body.command_id === body.command_id)
+    if (old && JSON.stringify(old.body) !== JSON.stringify(body)) throw unavailable()
+    if (!old)
+      await transaction(['outbox'], 'readwrite', (q) =>
+        q.add({
+          actorId: actor.id,
+          body,
+          status: 'pending',
+          created: new Date().toISOString(),
+          snapshot: [],
+          legacy: true,
+        }),
+      )
+    localStorage.removeItem(legacy)
+  }
+}
+export async function restore() {
+  if (!sessionStorage.getItem(sessionKey)) return null
+  const s = await read('meta', 'cashier')
+  if (
+    !s ||
+    s.tag !== sessionStorage.getItem(sessionKey) ||
+    s.actor.username !== 'owner' ||
+    !s.shift_id ||
+    s.counted ||
+    !(Date.now() < s.expires_at * 1000)
+  )
+    return null
+  return { ...s, orders: [], cursor: 'offline' }
+}
+
+async function verifyDraft(s, version) {
+  const active = await restore()
+  if (!active || active.shift_id !== s.shift_id || active.actor.id !== s.actor.id)
+    throw new Error('班次或登入狀態已變更，請連線核對後再收款。')
+  const stored = await draft(s.shift_id)
+  if (stored.version !== version) throw new Error('其他分頁已更新這筆點餐，請重新核對。')
+}
+export async function saveCart(s, cart, version) {
+  return lock(async () => {
+    await verifyDraft(s, version)
+    const next = cart.length ? crypto.randomUUID() : null
+    await transaction(['drafts'], 'readwrite', (d) =>
+      next ? d.put({ cart, version: next }, s.shift_id) : d.delete(s.shift_id),
+    )
+    notifyTabs()
+    return next
+  })
+}
+export async function enqueue(s, body, cart, version) {
+  return lock(async () => {
+    await verifyDraft(s, version)
+    if (!version || !cart.length || body.shift_id !== s.shift_id) throw unavailable()
+    const entry = {
+      body,
+      actorId: s.actor.id,
+      created: body.captured_at,
+      status: 'pending',
+      snapshot: cart.map((i) => ({
+        title: i.title,
+        detail: i.detail,
+        base_minor: i.product.price_minor,
+        due_minor: i.due,
+        sku_id: i.line.sku_id,
+        catalog_version_id: i.line.catalog_version_id,
+        addons: i.pricedAddons || [],
+      })),
+    }
+    await transaction(['outbox', 'drafts'], 'readwrite', (q, d) => {
+      d.delete(s.shift_id)
+      return q.add(entry)
+    })
+    notifyTabs()
+  })
+}
+
+export async function guardCount(s, send) {
+  return lock(async () => {
+    if ((await draft(s.shift_id)).cart.length) throw new Error('還有未付款草稿，請回到點餐核對。')
+    if (localStorage.getItem('pos.pending.' + s.actor.id) !== null) throw unavailable()
+    const n = await pending()
+    if (n !== 0) throw new Error('尚有 ' + n + ' 筆未同步或待查，請到同步清單處理。')
+    const context = await read('meta', 'cashier')
+    if (!context || context.shift_id !== s.shift_id || context.actor.id !== s.actor.id)
+      throw unavailable()
+    // Prevent a stale second tab from selling while the server freezes this shift.
+    await meta('cashier', { ...context, counted: true, frozen: true })
+    try {
+      return await send(n)
+    } finally {
+      notifyTabs()
+    }
+  })
+}
+
+async function mark(row, code) {
+  await transaction(['outbox'], 'readwrite', (q) =>
+    q.put({ ...row, status: 'quarantined', error: code }),
+  )
+  notifyTabs()
+}
+async function acknowledge(row, result) {
+  const p = row.body
+  if (
+    !result?.payment_id ||
+    result.movement?.direction !== 'in' ||
+    result.movement?.purpose !== 'sale' ||
+    (p.method === 'cash' &&
+      (result.tendered_minor !== p.tendered_minor ||
+        result.change_minor !== p.tendered_minor - p.expected_minor)) ||
+    (p.method === 'bank' && result.bank_suffix !== p.bank_suffix) ||
+    result.order_id !== p.order_id ||
+    result.payment_state !== 'confirmed' ||
+    result.movement?.amount_minor !== p.expected_minor ||
+    result.movement.account !== p.method ||
+    result.movement.custody_shift_id !== p.shift_id
+  ) {
+    await mark(row, 'ACK_MISMATCH')
+    return false
+  }
+  await transaction(['outbox'], 'readwrite', (q) => q.delete(row.seq))
+  notifyTabs()
+  return true
+}
+
+// One sender across tabs. New cash orders can still be saved during a slow request.
+export async function drain(actorId, api, { seq, approval } = {}) {
+  return lock(async () => {
+    const sent = []
+    for (const row of await rows()) {
+      if (row.actorId !== actorId || (seq ? row.seq !== seq : row.status === 'quarantined')) continue
+      let result
+      try {
+        result = approval
+          ? await api('payments/review', { original: row.body, ...approval })
+          : await api('payments', row.body)
+      } catch (e) {
+        if (approval) throw e
+        if (!e.rejected || [401, 403, 408, 429].includes(e.status)) break
+        await mark(row, e.code || 'INVALID_INPUT')
+        continue
+      }
+      if (await acknowledge(row, result)) sent.push(row.body.command_id)
+    }
+    return sent
+  }, 'sender')
+}
