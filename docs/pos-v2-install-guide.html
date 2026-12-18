@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>沛鼎 POS v2 — 完整安裝手冊（Mac 打包 → Windows 主機 → Android 平板）</title>
+<title>沛鼎 POS v2 — 門市安裝手冊（Windows 主機 → Android 平板）</title>
 <style>
   :root {
     --bg: #F8FAFC;
@@ -334,7 +334,7 @@
 <header class="topbar">
   <div class="topbar-inner">
     <div class="prog-wrap">
-      <span class="prog-text" id="progText">安裝進度：0 / 12 步（0%）</span>
+      <span class="prog-text" id="progText">安裝進度：0 / 10 步（0%）</span>
       <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
     </div>
     <div style="display:flex; gap:8px;">
@@ -347,8 +347,8 @@
 <main class="container">
   <section class="hero">
     <span class="hero-badge">沛鼎 POS v2 · 隔離測試版（TEST）安裝手冊</span>
-    <h1>從零安裝到可營業試跑（一步一步照貼就行）</h1>
-    <p>這份手冊專門給負責幫 Emily 裝機的維護人員使用。全程拆成<strong>「你的 Mac 打包 → Windows 筆電安裝 → 兩台 Android 平板連線」</strong>三個階段，約 30 分鐘完成。下方的 IP 與資料夾改完後，整份文件裡的所有指令會自動同步更新，直接按「複製」貼上即可。</p>
+    <h1>Windows 主機與平板安裝手冊（一步一步照貼就行）</h1>
+    <p>這份手冊帶你把測試版裝到門市設備上。全程拆成<strong>「Windows 筆電準備 → 初始化與建立捷徑 → 兩台 Android 平板連線」</strong>三個階段，約 20 分鐘完成。開始前請先確認安裝檔資料夾（或隨身碟）已備妥 <code>windows/</code>、<code>pos-test-0.4.0.zip</code>、<code>pos-test.pub</code> 與 <code>caddy.exe</code>。下方的 IP 與資料夾改完後，整份文件裡的所有指令會自動同步更新，直接按「複製」貼上即可。</p>
 
     <div class="config-box">
       <div class="config-title">⚙️ 先填這三格，底下所有指令會自動幫你代換好：</div>
@@ -362,7 +362,7 @@
           <input id="cfgDir" type="text" value="C:\PeiDingTest">
         </div>
         <div class="field">
-          <label for="cfgUsb">隨身碟在 Windows 的磁碟代號</label>
+          <label for="cfgUsb">安裝檔資料夾路徑（隨身碟或下載位置）</label>
           <input id="cfgUsb" type="text" value="D:\PosInstall">
         </div>
       </div>
@@ -370,81 +370,25 @@
   </section>
 
   <nav class="jump-nav">
-    <a class="nav-pill" href="#phase-1">階段 1：Mac 打包與準備隨身碟</a>
-    <a class="nav-pill" href="#phase-2">階段 2：Windows 筆電準備</a>
-    <a class="nav-pill" href="#phase-3">階段 3：初始化帳本與建桌面捷徑</a>
-    <a class="nav-pill" href="#phase-4">階段 4：兩台 Android 平板設定</a>
-    <a class="nav-pill" href="#phase-5">階段 5：常見問題與未來更新</a>
+    <a class="nav-pill" href="#phase-1">階段 1：Windows 筆電準備</a>
+    <a class="nav-pill" href="#phase-2">階段 2：初始化帳本與建桌面捷徑</a>
+    <a class="nav-pill" href="#phase-3">階段 3：兩台 Android 平板設定</a>
+    <a class="nav-pill" href="#phase-4">階段 4：常見問題與未來更新</a>
   </nav>
 
   <!-- PHASE 1 -->
   <section class="phase" id="phase-1">
     <div class="phase-head">
-      <span class="phase-tag mac">階段 1</span>
-      <div>
-        <h2>在你的 Mac 上打包安裝檔與準備隨身碟（約 5 分鐘）</h2>
-        <p>請先在 <code>pos-v2</code> 專案根目錄開啟終端機，確認已按 README 建好 <code>.venv</code>。下列打包指令都在這個目錄執行。</p>
-      </div>
-    </div>
-
-    <div class="step-card" data-step="s1">
-      <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 1.1：產生你的發行簽章金鑰（第一次才要做）</label>
-        <span class="env-badge">💻 你的 Mac 終端機</span>
-      </div>
-      <p>為了確保未來 Emily 只能安裝你簽署過的更新檔，先在你的 Mac 產生一對金鑰（會要求輸入兩次金鑰密碼，請記住這組密碼，以後出新版打包還會用到）：</p>
-      <div class="code-wrap">
-        <button type="button" class="copy-btn">複製</button>
-        <pre><code>mkdir -p ~/Desktop/PeiDingKeys ~/Desktop/PosInstall
-.venv/bin/python -B -m windows.release keygen ~/Desktop/PeiDingKeys/pos-test.pem ~/Desktop/PosInstall/pos-test.pub</code></pre>
-      </div>
-      <div class="callout warn">
-        <strong>保管提醒：</strong><code>pos-test.pem</code>（私鑰）留在你的 Mac 妥善保管，<strong>絕對不要</strong>複製到隨身碟或 Emily 的筆電；只需要帶 <code>pos-test.pub</code>（公鑰）過去。
-      </div>
-    </div>
-
-    <div class="step-card" data-step="s2">
-      <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 1.2：打包已簽署的安裝 ZIP，並備齊隨身碟 6 樣檔案</label>
-        <span class="env-badge">💻 你的 Mac 終端機</span>
-      </div>
-      <p>執行以下指令打包 <code>pos-test-0.4.0.zip</code>，並把需要帶去 Windows 的檔案全部整理進 <code>~/Desktop/PosInstall</code>：</p>
-      <div class="code-wrap">
-        <button type="button" class="copy-btn">複製</button>
-        <pre><code>.venv/bin/python -B -m windows.release build ~/Desktop/PeiDingKeys/pos-test.pem ~/Desktop/PosInstall/pos-test-0.4.0.zip
-cp -R windows ~/Desktop/PosInstall/windows
-cp docs/phase-2/demo-menu.json ~/Desktop/PosInstall/demo-menu.json
-cp docs/emily-pos-test-guide.html ~/Desktop/PosInstall/emily-pos-test-guide.html</code></pre>
-      </div>
-      <p>另外請到 <a href="https://github.com/caddyserver/caddy/releases/tag/v2.11.9" target="_blank" rel="noopener">Caddy v2.11.9 官方下載頁</a> 下載 Windows 64 位元版（檔名為 <code>caddy_2.11.9_windows_amd64.zip</code>），解壓取出裡面的 <code>caddy.exe</code> 放進 <code>~/Desktop/PosInstall/</code>。</p>
-      <p>最後把整個 <code>PosInstall</code> 資料夾複製到隨身碟，確認裡面有這 6 樣東西：</p>
-      <table>
-        <thead><tr><th>隨身碟內的項目</th><th>用途</th></tr></thead>
-        <tbody>
-          <tr><td><code>windows/</code> 資料夾</td><td>單一來源的 Windows 管理工具、Caddyfile 與桌面捷徑腳本</td></tr>
-          <tr><td><code>pos-test-0.4.0.zip</code></td><td>剛剛用你的私鑰簽署完成的 POS v2 應用程式包</td></tr>
-          <tr><td><code>pos-test.pub</code></td><td>給主機驗簽用的公開金鑰</td></tr>
-          <tr><td><code>caddy.exe</code></td><td>本機 HTTPS 伺服器執行檔（Windows amd64）</td></tr>
-          <tr><td><code>demo-menu.json</code>（或真實 ERP 匯出的菜單檔）</td><td>等一下給收銀平板匯入的測試菜單</td></tr>
-          <tr><td><code>emily-pos-test-guide.html</code></td><td>給 Emily 看的圖解操作與測試勾選表</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- PHASE 2 -->
-  <section class="phase" id="phase-2">
-    <div class="phase-head">
-      <span class="phase-tag win">階段 2</span>
+      <span class="phase-tag win">階段 1</span>
       <div>
         <h2>準備 Emily 的 Windows 筆電環境（約 10 分鐘）</h2>
         <p>安裝 Python、固定區網 IP、把檔案放到乾淨的目錄，並只開放私人網路的 443 連接埠。</p>
       </div>
     </div>
 
-    <div class="step-card" data-step="s3">
+    <div class="step-card" data-step="s1">
       <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 2.1：安裝 64 位元 Python（3.12 以上）</label>
+        <label class="step-check"><input type="checkbox"> 步驟 1.1：安裝 64 位元 Python（3.12 以上）</label>
         <span class="env-badge">🖥️ Windows 筆電</span>
       </div>
       <ol>
@@ -454,9 +398,9 @@ cp docs/emily-pos-test-guide.html ~/Desktop/PosInstall/emily-pos-test-guide.html
       </ol>
     </div>
 
-    <div class="step-card" data-step="s4">
+    <div class="step-card" data-step="s2">
       <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 2.2：確認筆電的門市固定 IP（並設好 Wi-Fi 為「私人網路」）</label>
+        <label class="step-check"><input type="checkbox"> 步驟 1.2：確認筆電的門市固定 IP（並設好 Wi-Fi 為「私人網路」）</label>
         <span class="env-badge">🖥️ Windows 筆電</span>
       </div>
       <ol>
@@ -467,12 +411,12 @@ cp docs/emily-pos-test-guide.html ~/Desktop/PosInstall/emily-pos-test-guide.html
       </ol>
     </div>
 
-    <div class="step-card" data-step="s5">
+    <div class="step-card" data-step="s3">
       <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 2.3：建立安裝資料夾並擺好檔案</label>
+        <label class="step-check"><input type="checkbox"> 步驟 1.3：建立安裝資料夾並擺好檔案</label>
         <span class="env-badge">🖥️ Windows 筆電</span>
       </div>
-      <p>把隨身碟插上筆電，在 PowerShell 貼上以下指令建立 <code data-tpl="{DIR}"></code>（避開桌面、OneDrive 與舊 POS 資料夾），並把 <code>windows\</code> 與 <code>bin\caddy.exe</code> 放就定位：</p>
+      <p>把隨身碟插上筆電（或確認上方填的安裝檔資料夾路徑正確），在 PowerShell 貼上以下指令建立 <code data-tpl="{DIR}"></code>（避開桌面、OneDrive 與舊 POS 資料夾），並把 <code>windows\</code> 與 <code>bin\caddy.exe</code> 放就定位：</p>
       <div class="code-wrap">
         <button type="button" class="copy-btn">複製</button>
         <pre><code data-tpl="New-Item -ItemType Directory -Force -Path '{DIR}\bin' | Out-Null
@@ -494,9 +438,9 @@ cd '{DIR}'"></code></pre>
     └── snapshots.py"></div>
     </div>
 
-    <div class="step-card" data-step="s6">
+    <div class="step-card" data-step="s4">
       <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 2.4：開啟 Windows 防火牆的私人網路 TCP 443</label>
+        <label class="step-check"><input type="checkbox"> 步驟 1.4：開啟 Windows 防火牆的私人網路 TCP 443</label>
         <span class="env-badge">🖥️ Windows 系統管理員 PowerShell</span>
       </div>
       <p>請在開始功能表對「Windows PowerShell」按右鍵選「<strong>以系統管理員身分執行</strong>」，貼上這行（只放行店內私人網路連入 HTTPS 443，絕不開放 8765）：</p>
@@ -510,19 +454,19 @@ cd '{DIR}'"></code></pre>
     </div>
   </section>
 
-  <!-- PHASE 3 -->
-  <section class="phase" id="phase-3">
+  <!-- PHASE 2 -->
+  <section class="phase" id="phase-2">
     <div class="phase-head">
-      <span class="phase-tag win">階段 3</span>
+      <span class="phase-tag win">階段 2</span>
       <div>
         <h2>初始化測試帳本、建立四個中文桌面捷徑與首次啟動（約 5 分鐘）</h2>
         <p>建立獨立 Python 虛擬環境、設定店主與出餐人員密碼、產生 Emily 的四個桌面圖示。</p>
       </div>
     </div>
 
-    <div class="step-card" data-step="s7">
+    <div class="step-card" data-step="s5">
       <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 3.1：建立虛擬環境並安裝依賴套件</label>
+        <label class="step-check"><input type="checkbox"> 步驟 2.1：建立虛擬環境並安裝依賴套件</label>
         <span class="env-badge">🖥️ Windows PowerShell（一般權限）</span>
       </div>
       <p>先確認筆電有連上網際網路（這一步需要從 PyPI 下載 FastAPI、Uvicorn、Cryptography、pywin32 等 6 個套件，安裝完後平常營業不需外網）：</p>
@@ -537,9 +481,9 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
       <p>看到最後一行印出 <code>ALL_MODULES_OK</code> 就代表所有必要元件都裝好了。</p>
     </div>
 
-    <div class="step-card" data-step="s8">
+    <div class="step-card" data-step="s6">
       <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 3.2：初始化隔離 TEST 帳本並設定兩組密碼</label>
+        <label class="step-check"><input type="checkbox"> 步驟 2.2：初始化隔離 TEST 帳本並設定兩組密碼</label>
         <span class="env-badge">🖥️ Windows PowerShell</span>
       </div>
       <p>執行初始化指令，畫面會依序詢問「<strong>店主密碼</strong>（收銀平板用）」與「<strong>出餐人員密碼</strong>（廚房平板用）」——請設定<strong>至少 8 碼且兩組不可相同</strong>的密碼：</p>
@@ -550,9 +494,9 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
       <p>看到印出 <code>測試帳本安裝完成。</code> 即成功（此時會自動建立第一份 <code>initial</code> 初始備份與 <code>current.txt</code>）。</p>
     </div>
 
-    <div class="step-card" data-step="s9">
+    <div class="step-card" data-step="s7">
       <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 3.3：建立 Emily 的四個桌面中文捷徑</label>
+        <label class="step-check"><input type="checkbox"> 步驟 2.3：建立 Emily 的四個桌面中文捷徑</label>
         <span class="env-badge">🖥️ Windows PowerShell</span>
       </div>
       <p>確認腳本來自可信來源後，在 Windows PowerShell 5.1 執行下列命令。若受執行原則限制，請交由管理員核對。</p>
@@ -563,9 +507,9 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
       <p>回到桌面確認出現四個中文捷徑：<strong>「沛鼎測試 - 啟動 POS」</strong>、<strong>「沛鼎測試 - 安全關閉 POS」</strong>、<strong>「沛鼎測試 - 備份 POS」</strong>、<strong>「沛鼎測試 - 更新 POS」</strong>。</p>
     </div>
 
-    <div class="step-card" data-step="s10">
+    <div class="step-card" data-step="s8">
       <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 3.4：首次啟動 POS，並拿出本機根憑證</label>
+        <label class="step-check"><input type="checkbox"> 步驟 2.4：首次啟動 POS，並拿出本機根憑證</label>
         <span class="env-badge">🖥️ Windows 桌面</span>
       </div>
       <ol>
@@ -580,19 +524,19 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
     </div>
   </section>
 
-  <!-- PHASE 4 -->
-  <section class="phase" id="phase-4">
+  <!-- PHASE 3 -->
+  <section class="phase" id="phase-3">
     <div class="phase-head">
-      <span class="phase-tag and">階段 4</span>
+      <span class="phase-tag and">階段 3</span>
       <div>
         <h2>設定兩台 Android 平板（收銀平板 + 廚房平板，約 10 分鐘）</h2>
         <p>兩台平板做完全相同的憑證與書籤設定，唯一差別是登入帳號不同（收銀用 <code>owner</code>、廚房用 <code>worker</code>）。</p>
       </div>
     </div>
 
-    <div class="step-card" data-step="s11">
+    <div class="step-card" data-step="s9">
       <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 4.1：把 root.crt 裝進兩台 Android 平板的「CA 憑證」</label>
+        <label class="step-check"><input type="checkbox"> 步驟 3.1：把 root.crt 裝進兩台 Android 平板的「CA 憑證」</label>
         <span class="env-badge">📱 收銀平板 &amp; 廚房平板</span>
       </div>
       <ol>
@@ -610,9 +554,9 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
       </div>
     </div>
 
-    <div class="step-card" data-step="s12">
+    <div class="step-card" data-step="s10">
       <div class="step-top">
-        <label class="step-check"><input type="checkbox"> 步驟 4.2：開啟 POS 網址、加到主畫面，並交棒給 Emily 測試</label>
+        <label class="step-check"><input type="checkbox"> 步驟 3.2：開啟 POS 網址、加到主畫面，並交棒給 Emily 測試</label>
         <span class="env-badge">📱 收銀平板 &amp; 廚房平板</span>
       </div>
       <ol>
@@ -626,12 +570,12 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
     </div>
   </section>
 
-  <!-- PHASE 5 -->
-  <section class="phase" id="phase-5">
+  <!-- PHASE 4 -->
+  <section class="phase" id="phase-4">
     <div class="phase-head">
-      <span class="phase-tag faq">階段 5</span>
+      <span class="phase-tag faq">階段 4</span>
       <div>
-        <h2>常見卡關一秒排解 &amp; 未來如何出新版更新</h2>
+        <h2>常見卡關一秒排解 &amp; 未來如何更新</h2>
         <p>遇到狀況不用重裝，先對照這裡最快。</p>
       </div>
     </div>
@@ -642,11 +586,11 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
         <tbody>
           <tr>
             <td>平板連不上 <code data-tpl="https://{IP}"></code>（一直轉圈或逾時）</td>
-            <td>90% 是 Windows Wi-Fi 還停在「公用網路（Public）」。到 Windows「設定 → Wi-Fi」改為<strong>私人網路</strong>，並確認步驟 2.4 的防火牆規則已新增，且平板與筆電連在同一個 Wi-Fi（不是訪客 Wi-Fi）。</td>
+            <td>90% 是 Windows Wi-Fi 還停在「公用網路（Public）」。到 Windows「設定 → Wi-Fi」改為<strong>私人網路</strong>，並確認步驟 1.4 的防火牆規則已新增，且平板與筆電連在同一個 Wi-Fi（不是訪客 Wi-Fi）。</td>
           </tr>
           <tr>
             <td>平板出現「您的連線不是私人連線」</td>
-            <td><code>root.crt</code> 沒裝在「CA 憑證」區，或筆電 IP 跑掉變成別的數字。檢查 <code>ipconfig</code> 是否仍為 <code data-tpl="{IP}"></code>，並重做步驟 4.1。</td>
+            <td><code>root.crt</code> 沒裝在「CA 憑證」區，或筆電 IP 跑掉變成別的數字。檢查 <code>ipconfig</code> 是否仍為 <code data-tpl="{IP}"></code>，並重做步驟 3.1。</td>
           </tr>
           <tr>
             <td>按「啟動 POS」顯示「位址無法使用或已有其他程式佔用」</td>
@@ -657,12 +601,12 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
             <td>打開 <code data-tpl="{DIR}\service.log"></code> 看最後幾行錯誤訊息，或在 PowerShell 執行 <code>&amp; .\.venv\Scripts\python.exe -I -B .\windows\manage.py status</code> 檢視狀態。</td>
           </tr>
           <tr>
-            <td>未來修正 Bug 要怎麼給 Emily 更新？</td>
+            <td>以後收到新版通知要怎麼更新？</td>
             <td>
-              1. 在本機 Mac 調高 <code>pyproject.toml</code> 的版號（例如 <code>0.4.1</code>），使用原發行私鑰執行以下指令，產出對應版號的簽署檔 <code>pos-test-版本號.zip</code>。<br>
-              <code>.venv/bin/python -B -m windows.release build ~/Desktop/PeiDingKeys/pos-test.pem ~/Desktop/pos-test-0.4.1.zip</code><br>
-              2. 只將簽署好的 ZIP 上傳至與 Emily 私密共用的 Google Drive 資料夾，僅開放指定人員檢視。<strong>切勿上傳 <code>.pem</code> 私鑰。</strong><br>
-              3. 通知 Emily 在 Windows 筆電下載指定版號的 ZIP 原檔。確認已關帳後，雙擊桌面「<strong>沛鼎測試 - 更新 POS</strong>」，選取該 ZIP。更新完成後，在兩台平板按「<strong>重新載入</strong>」。
+              1. 從私密共用的 Google Drive 資料夾下載指定版號的簽署檔 <code>pos-test-版本號.zip</code> <strong>原檔（不要解壓縮）</strong>。<br>
+              2. 確認兩台平板都已同步、沒有待查單且<strong>已關帳</strong>。<br>
+              3. 在 Windows 筆電雙擊桌面「<strong>沛鼎測試 - 更新 POS</strong>」，選取剛下載的 ZIP 檔。<br>
+              4. 更新完成後，在兩台平板看到新版提示時按「<strong>重新載入</strong>」即可。
             </td>
           </tr>
         </tbody>
@@ -673,7 +617,7 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
 
 <script>
 (function() {
-  const KEY = 'peiding_pos_v2_install_guide_v1';
+  const KEY = 'peiding_pos_v2_install_guide_v2';
   const cfgIp = document.getElementById('cfgIp');
   const cfgDir = document.getElementById('cfgDir');
   const cfgUsb = document.getElementById('cfgUsb');
