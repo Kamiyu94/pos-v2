@@ -659,10 +659,10 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
           <tr>
             <td>未來修正 Bug 要怎麼給 Emily 更新？</td>
             <td>
-              1. 在你的 Mac 調高 <code>pyproject.toml</code> 版號（例如 <code>0.4.1</code>）後重跑：<br>
+              1. 在本機 Mac 調高 <code>pyproject.toml</code> 的版號（例如 <code>0.4.1</code>），使用原發行私鑰執行以下指令，產出對應版號的簽署檔 <code>pos-test-版本號.zip</code>。<br>
               <code>.venv/bin/python -B -m windows.release build ~/Desktop/PeiDingKeys/pos-test.pem ~/Desktop/pos-test-0.4.1.zip</code><br>
-              2. 由維護人員將簽署 ZIP 發布到 GitHub Releases。請在 Windows 筆電下載該版的 <code>pos-test-版本號.zip</code>，不要選 GitHub 自動產生的 <code>Source code</code>。<br>
-              3. Emily 確認已關帳後，雙擊桌面「<strong>沛鼎測試 - 更新 POS</strong>」選取新 ZIP，完成後兩台平板按「<strong>重新載入</strong>」即可。
+              2. 只將簽署好的 ZIP 上傳至與 Emily 私密共用的 Google Drive 資料夾，僅開放指定人員檢視。<strong>切勿上傳 <code>.pem</code> 私鑰。</strong><br>
+              3. 通知 Emily 在 Windows 筆電下載指定版號的 ZIP 原檔。確認已關帳後，雙擊桌面「<strong>沛鼎測試 - 更新 POS</strong>」，選取該 ZIP。更新完成後，在兩台平板按「<strong>重新載入</strong>」。
             </td>
           </tr>
         </tbody>

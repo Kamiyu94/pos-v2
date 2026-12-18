@@ -2,10 +2,10 @@
 
 **[門市手冊與下載](https://kamiyu94.github.io/pos-v2/)** · [Emily 操作指南與實機測試手冊](https://kamiyu94.github.io/pos-v2/emily-pos-test-guide.html) · [維護人員安裝手冊](https://kamiyu94.github.io/pos-v2/pos-v2-install-guide.html)
 
-**[GitHub Releases 下載與版本說明](https://github.com/Kamiyu94/pos-v2/releases)**
+**安裝與更新檔下載**：由維護人員透過私密 Google Drive 資料夾分享給指定人員，Emily 不需登入 GitHub。
 
-- 首次安裝請依安裝手冊備妥 Windows 維運工具、Caddy 與可信的發行公鑰。
-- 更新時，在最新版的 Assets 中下載維護人員簽署的 `pos-test-版本號.zip`。GitHub 自動提供的 Source code 壓縮檔不能用於更新。若尚無簽署檔，請等候維護人員發布。
+- **首次安裝**請依安裝手冊備妥 Windows 維運工具、Caddy、可信的發行公鑰 `pos-test.pub`、已簽署的 `pos-test-版本號.zip` 與測試菜單。
+- **日後更新**只需從 Kris 分享的資料夾下載新版 `pos-test-版本號.zip` 原檔。不可使用 GitHub 原始碼 ZIP、審查 ZIP 或重新壓縮的檔案。
 - 完成同步與關帳後，在 Windows 桌面按「沛鼎測試 - 更新 POS」並選取該 ZIP。成功後在兩台平板依提示重新載入。
 
 ## 測試環境
