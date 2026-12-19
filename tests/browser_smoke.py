@@ -84,17 +84,46 @@ def button(page, name):
     return page.get_by_role("button", name=name, exact=True).first
 
 
+def enter_password(page, value, *, leave_visible=False):
+    field = page.locator('input[name="password"]')
+    field.wait_for()
+    assert field.get_attribute("type") == "password"
+    assert field.evaluate("el => !el.value")
+    field.fill(value)
+    show = button(page, "顯示密碼")
+    assert show.get_attribute("type") == "button"
+    assert show.get_attribute("aria-pressed") == "false"
+    box = show.bounding_box()
+    assert box["width"] >= 48 and box["height"] >= 48
+    show.tap()
+    hide = button(page, "隱藏密碼")
+    assert hide.get_attribute("aria-pressed") == "true"
+    assert field.get_attribute("type") == "text"
+    assert field.evaluate("el => document.activeElement === el && el.value.length > 0")
+    if not leave_visible:
+        hide.tap()
+        assert show.get_attribute("aria-pressed") == "false"
+        assert field.get_attribute("type") == "password"
+
+
 def scenario(browser, url, folder):
     errors = []
 
     def login(role):
-        ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1100, "height": 800})
+        ctx = browser.new_context(
+            ignore_https_errors=True, has_touch=True, viewport={"width": 1100, "height": 800}
+        )
         page = ctx.new_page()
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.set_default_timeout(6500)
         page.goto(url)
         page.locator("[name=username]").select_option(role)
-        page.locator("[name=password]").fill("test-" + role + "-password")
+        if role == "owner":
+            enter_password(page, "incorrect", leave_visible=True)
+            page.locator("[name=password]").press("Enter")
+            page.get_by_text("密碼不正確，請重新輸入").wait_for()
+            assert button(page, "登入").is_enabled()
+        enter_password(page, "test-" + role + "-password", leave_visible=role == "worker")
         button(page, "登入").click()
         page.get_by_text("即時連線", exact=False).wait_for()
         return page
@@ -186,7 +215,7 @@ def scenario(browser, url, folder):
         c.locator("#form input[type=checkbox]").check()
         button(c, "退款試算").click()
         c.locator("[name=reason]").fill("測試取消")
-        c.locator("[name=password]").fill("test-owner-password")
+        enter_password(c, "test-owner-password")
         button(c, "店主核准").click()
         button(c, "確認退現 $65").click()
         button(c, "已交付現金").click()

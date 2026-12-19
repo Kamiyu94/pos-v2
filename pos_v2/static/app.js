@@ -120,6 +120,21 @@ async function api(path, body) {
   }
   return data
 }
+function showPassword(toggle, visible) {
+  const input = document.getElementById(toggle.getAttribute('aria-controls'))
+  input.type = visible ? 'text' : 'password'
+  toggle.setAttribute('aria-pressed', String(visible))
+  toggle.setAttribute('aria-label', visible ? '隱藏密碼' : '顯示密碼')
+}
+function submission(f) {
+  const data = new FormData(f)
+  const toggle = f.querySelector('.password-toggle')
+  if (toggle) {
+    showPassword(toggle, false)
+    f.elements.password.value = ''
+  }
+  return data
+}
 function signedOut() {
   feed?.close()
   feed = null
@@ -140,13 +155,14 @@ function signedOut() {
     e.preventDefault()
     unlock()
     const f = e.target
-    f.querySelector('button').disabled = true
+    const loginButton = f.querySelector('button[type="submit"]')
+    loginButton.disabled = true
     try {
-      await api('login', Object.fromEntries(new FormData(f)))
+      await api('login', Object.fromEntries(submission(f)))
       await refresh()
     } catch (err) {
       f.querySelector('.error').textContent = err.message
-      f.querySelector('button').disabled = false
+      loginButton.disabled = false
     }
   }
 }
@@ -356,7 +372,7 @@ form.onsubmit = (e) => {
   e.preventDefault()
   const action = submit
   run(async () => {
-    await action(new FormData(form))
+    await action(submission(form))
     if (action === submit) modal.close()
   })
 }
@@ -821,7 +837,13 @@ async function click(action, id) {
   render()
   if (action === 'add' || action === 'copy') $('.cartlist').scrollTop = 1e6
 }
+document.addEventListener('pointerdown', (e) => {
+  // Keep the input focused and the tablet keyboard open while checking a password.
+  if (e.target.closest('.password-toggle')) e.preventDefault()
+})
 document.addEventListener('click', (e) => {
+  const toggle = e.target.closest('.password-toggle')
+  if (toggle) return showPassword(toggle, toggle.getAttribute('aria-pressed') !== 'true')
   const b = e.target.closest('[data-action]')
   if (b && state) {
     unlock()
@@ -849,7 +871,10 @@ window.addEventListener('offline', () => {
   render()
 })
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refresh()
+  if (document.hidden) {
+    const toggle = $('.password-toggle[aria-pressed="true"]')
+    if (toggle) showPassword(toggle, false)
+  } else refresh()
 })
 setInterval(() => {
   if (state || !$('#login')) refresh()

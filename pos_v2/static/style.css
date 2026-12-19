@@ -349,6 +349,7 @@ dialog::backdrop {
 }
 #fields,
 form,
+.password-field,
 label {
   display: grid;
   gap: 10px;
@@ -365,6 +366,25 @@ select,
 textarea {
   width: 100%;
   min-width: 0;
+}
+.password-control {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.password-toggle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 52px;
+  padding: 0;
+  color: var(--green);
+}
+.password-toggle[aria-pressed='false'] .slash {
+  display: none;
+}
+.password-toggle[aria-pressed='true'] {
+  background: var(--warm);
+  color: var(--ink);
 }
 label.check {
   display: flex;

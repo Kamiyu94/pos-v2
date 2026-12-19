@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import Event
 
 import pytest
-from browser_smoke import button, main
+from browser_smoke import button, enter_password, main
 from conftest import synthetic_erp
 
 from pos_v2.db import uid
@@ -34,7 +34,9 @@ def deployment(app):
 def scenario(browser, url, folder):
     with tempfile.TemporaryDirectory() as temp, pytest.MonkeyPatch.context() as mp:
         erp = synthetic_erp(Path(temp), mp)
-        ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1100, "height": 800})
+        ctx = browser.new_context(
+            ignore_https_errors=True, has_touch=True, viewport={"width": 1100, "height": 800}
+        )
         page = ctx.new_page()
         page.set_default_timeout(12500)
         errors = []
@@ -95,7 +97,7 @@ def shifts(p, url, folder, erp):
     def close(num, amounts, exception=False):
         if exception:
             click("例外關帳")
-            fill("password", PASSWORD)
+            enter_password(p, PASSWORD)
             click("確認例外關帳")
         else:
             click("正常關帳")
@@ -145,7 +147,7 @@ def shifts(p, url, folder, erp):
         p.evaluate("delete window.indexedDB")
 
     p.goto(url)
-    fill("password", PASSWORD)
+    enter_password(p, PASSWORD)
     click("登入")
     click("菜單")
     click("匯入 ERP 菜單")
@@ -264,7 +266,7 @@ def shifts(p, url, folder, erp):
     count({100: 3, 10: 1, 5: 1})
     click("查核並核准差額")
     fill("reason", "已核對現金短少")
-    fill("password", PASSWORD)
+    enter_password(p, PASSWORD, leave_visible=True)
     click("核准差額")
     button(p, "例外關帳").wait_for()
     shot("exception")
@@ -308,7 +310,7 @@ def shifts(p, url, folder, erp):
     shot("update-blocked")
     click("店主核對原價")
     fill("reason", "已確認供餐及款項")
-    fill("password", PASSWORD)
+    enter_password(p, PASSWORD)
     click("核准補登")
     p.wait_for_function("document.querySelector('#sync').hidden")
     p.locator("dialog").wait_for(state="hidden")

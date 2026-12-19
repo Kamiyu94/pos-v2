@@ -8,8 +8,23 @@ export const btn = (action, label, style = '', id = '', disabled = false) =>
   `<button type="button" data-action="${action}" data-id="${esc(id)}" class="${style}" ${disabled ? 'disabled' : ''}>${esc(label)}</button>`
 export const empty = (msg) => `<div class="empty"><img src="/bowl.svg" alt="">${msg}</div>`
 export const total = (rows) => rows.reduce((sum, row) => sum + row.due, 0)
-export const password =
-  '<label>店主密碼<input required name="password" type="password" autocomplete="off" maxlength="256"></label>'
+const passwordField = (id, label) => `
+  <div class="password-field">
+    <label for="${id}">${label}</label>
+    <div class="password-control">
+      <input id="${id}" name="password" type="password" required autocomplete="off"
+        autocapitalize="none" autocorrect="off" spellcheck="false" ${id === 'owner-password' ? 'maxlength="256"' : ''}>
+      <button type="button" class="password-toggle" aria-controls="${id}" aria-label="顯示密碼" aria-pressed="false">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/>
+          <circle cx="12" cy="12" r="3"/>
+          <path class="slash" d="M3 3L21 21"/>
+        </svg>
+      </button>
+    </div>
+  </div>`
+export const password = passwordField('owner-password', '店主密碼')
 export const reason =
   '<label>原因<input required name="reason" maxlength="500" placeholder="簡短說明原因"></label>'
 export const suffix =
@@ -49,8 +64,8 @@ const extra = (line) =>
 export function login() {
   return `<form class="login panel stack" id="login"><img src="/bowl.svg" alt=""><h1>門市工作台</h1>
     <label>工作區<select name="username"><option value="owner">收銀台 · 店主</option><option value="worker">廚房 · 出餐人員</option></select></label>
-    <label>密碼<input name="password" type="password" autocomplete="current-password" required></label>
-    <p class="error" role="alert"></p><button class="primary">登入</button></form>`
+    ${passwordField('login-password', '密碼')}
+    <p class="error" role="alert"></p><button type="submit" class="primary">登入</button></form>`
 }
 
 export function register(s, cart) {
