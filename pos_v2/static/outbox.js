@@ -67,6 +67,20 @@ export async function readyToUpdate() {
   return (await transaction(['drafts'], 'readonly', (s) => s.count())) === 0
 }
 
+export function guardMenuClear(s, send) {
+  return lock(async () => {
+    const context = await read('meta', 'cashier')
+    if (!context || context.actor.id !== s.actor.id || context.shift_id || context.cursor !== s.cursor)
+      throw new Error('請先連線，確認已關帳並重新查看菜單。')
+    if (Object.keys(localStorage).some((k) => k.startsWith('pos.pending.'))) throw unavailable()
+    const n = await pending()
+    if (n !== 0) throw new Error('尚有 ' + n + ' 筆未同步或待查，請到同步清單處理。')
+    if ((await transaction(['drafts'], 'readonly', (d) => d.count())) !== 0)
+      throw new Error('還有未付款草稿，請先核對。')
+    return send(n)
+  })
+}
+
 export async function invalidate() {
   sessionStorage.removeItem(sessionKey)
   await lock(() => meta('cashier', null))
@@ -153,6 +167,7 @@ async function verifyDraft(s, version) {
     throw new Error('班次或登入狀態已變更，請連線核對後再收款。')
   const stored = await draft(s.shift_id)
   if (stored.version !== version) throw new Error('其他分頁已更新這筆點餐，請重新核對。')
+  return active
 }
 export async function saveCart(s, cart, version) {
   return lock(async () => {
@@ -167,7 +182,9 @@ export async function saveCart(s, cart, version) {
 }
 export async function enqueue(s, body, cart, version) {
   return lock(async () => {
-    await verifyDraft(s, version)
+    const active = await verifyDraft(s, version)
+    if (cart.some((i) => !active.menu.some((m) => m.sku_id === i.line.sku_id)))
+      throw new Error('草稿含已移除的餐點，請先移除該項或恢復販售。')
     if (!version || !cart.length || body.shift_id !== s.shift_id) throw unavailable()
     const entry = {
       body,

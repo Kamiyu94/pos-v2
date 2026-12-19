@@ -1,6 +1,6 @@
 """Typed online commands. Actor and station always come from the server session."""
 
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -8,10 +8,10 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from . import archive, auth, realtime
-from .catalog import apply_menu
+from .catalog import apply_menu, catalog, change_visibility
 from .contracts import DomainError
-from .db import connection
-from .shifts import Shift
+from .db import connection, now
+from .shifts import Shift, require_synced
 
 Id = Annotated[
     str, Field(pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
@@ -35,6 +35,19 @@ class Opening(Command):
 
 class Counting(Opening):
     pending: int | None
+
+
+class ClearMenu(Body):
+    cursor: str = Field(min_length=1, max_length=128)
+    pending: int | None
+    password: SecretStr = Field(min_length=1, max_length=256)
+
+
+class MenuVisibility(Body):
+    menu_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sku_ids: list[Id] = Field(min_length=1)
+    hidden: bool
+    password: SecretStr = Field(min_length=1, max_length=256)
 
 
 class Difference(Command):
@@ -93,7 +106,9 @@ class Progress(Order):
 
 
 class Remake(Order):
-    reason: str = Field(min_length=1, max_length=500)
+    item_ids: list[Id] = Field(min_length=1, max_length=200)
+    reason: Literal["漏做", "製作錯誤", "餐點打翻", "其他"]
+    detail: str = Field(default="", max_length=490)
 
 
 class Quote(Body):
@@ -164,9 +179,56 @@ def router(path: Path, erp_trust=None):
             raise DomainError("MENU_INVALID")
         return await run_in_threadpool(apply_menu, path, token(request), raw)
 
+    @routes.post("/menu/visibility")
+    def visibility(request: Request, body: MenuVisibility):
+        with connection(path, write=True) as db:
+            actor_id = auth.require_owner(
+                db,
+                token(request),
+                auth.SensitiveAction.MENU_VISIBILITY,
+                body.password.get_secret_value(),
+            )
+            menu = catalog(db, include_hidden=True)
+            if body.menu_token != realtime.menu_token(db, menu):
+                raise DomainError("MENU_SELECTION_STALE")
+            change_visibility(db, actor_id, menu, body.sku_ids, body.hidden)
+        return {"changed": len(body.sku_ids)}
+
+    @routes.post("/menu/clear")
+    def clear_menu(request: Request, body: ClearMenu):
+        # connection() refuses non-TEST stores. Serialize with imports and shift opening.
+        with connection(path, write=True) as db:
+            actor_id = auth.require_owner(
+                db,
+                token(request),
+                auth.SensitiveAction.CLEAR_MENU,
+                body.password.get_secret_value(),
+            )
+            if db.execute("SELECT 1 FROM shifts WHERE last_seq IS NULL").fetchone():
+                raise DomainError("SHIFT_EXISTS")
+            require_synced(db, body.pending)
+            if body.cursor != realtime.cursor(db):
+                raise DomainError("MENU_RESET_STALE")
+            # Keep original documents and receipts, outside the new source's price history.
+            archived = db.execute(
+                """INSERT INTO cleared_menu_imports
+                   SELECT ?,?,?,version,batch_id,document,receipt FROM menu_imports""",
+                (realtime.menu_revision(db) + 1, now(), actor_id),
+            )
+            if not archived.rowcount:
+                raise DomainError("MENU_RESET_STALE")
+            db.execute("DELETE FROM menu_imports")
+            db.execute("DELETE FROM hidden_skus")
+            db.execute("DELETE FROM availability")
+        return {"cleared": True}
+
     @routes.get("/reports")
     def reports(request: Request):
         return archive.report(path, token(request))
+
+    @routes.get("/fulfillment")
+    def fulfillment(request: Request, business_date: date | None = None):
+        return realtime.fulfillment(path, token(request), business_date)
 
     @routes.get("/shifts/{shift_id}/export")
     def export_zip(request: Request, shift_id: Id):
@@ -302,8 +364,12 @@ def router(path: Path, erp_trust=None):
 
     @routes.post("/remake")
     def remake(request: Request, body: Remake):
+        detail = body.detail.strip()
+        if body.reason == "其他" and not detail:
+            raise DomainError("REMAKE_DETAIL_REQUIRED")
+        reason = f"{body.reason} · {detail}" if detail else body.reason
         return station(request, body).remake(
-            body.command_id, body.order_id, body.revision, body.reason
+            body.command_id, body.order_id, body.revision, body.item_ids, reason
         )
 
     @routes.post("/availability")

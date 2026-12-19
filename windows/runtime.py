@@ -17,6 +17,7 @@ import threading
 import time
 from datetime import date
 from pathlib import Path
+from uuid import uuid4
 
 from .release import VERSION
 from .snapshots import MaintenanceError, backup
@@ -77,7 +78,8 @@ def windows_job():
         import win32api
         import win32job
 
-        job = win32job.CreateJobObject(None, None)
+        # pywin32 312 expects a string. Give each supervisor its own named job.
+        job = win32job.CreateJobObject(None, "PeiDingTest_" + uuid4().hex)
         info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
         info["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
@@ -182,11 +184,15 @@ class Station:
                     ) from exc
         proc = self.worker("host", slot)
         deadline = time.monotonic() + 25
-        while time.monotonic() < deadline and proc.poll() is None:
-            if self.health(slot) and proc.poll() is None:
-                return
+        while proc.poll() is None:
+            if time.monotonic() >= deadline:
+                raise MaintenanceError("未能通過門市連線檢查，請確認網路及安裝設定。")
+            if self.health(slot):
+                if proc.poll() is None:
+                    return
+                break
             time.sleep(0.2)
-        raise MaintenanceError("未能通過門市連線檢查，請確認網路及安裝設定。")
+        raise MaintenanceError("POS 主服務啟動異常，請聯絡維護人員查看安裝資料夾內的 service.log。")
 
     def stop(self, guard):
         with claim(guard, STOP) as requested:

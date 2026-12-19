@@ -1,14 +1,15 @@
 """SSE invalidations carry no order data. Both reconnects and polling use the same snapshot."""
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid5
 
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
 from .auth import current, token_hash
-from .catalog import catalog
-from .contracts import DomainError
+from .catalog import catalog, hidden_skus
+from .contracts import DomainError, digest
 from .db import connection
 from .ledger import read_events
 from .orders import addons, project, unchecked
@@ -21,25 +22,45 @@ def terminal(db, actor):
     return str(uuid5(UUID(source), actor["username"]))
 
 
+def menu_revision(db):
+    # The tablet rejects decreasing cursors. ERP versions can restart at 1 after a reset.
+    return db.execute("""SELECT
+        coalesce((SELECT max(reset_revision) FROM cleared_menu_imports),0) +
+        coalesce((SELECT max(version) FROM menu_imports),0)""").fetchone()[0]
+
+
+def menu_token(db, menu):
+    # Also catch scheduled price changes without invalidating selections on unrelated orders.
+    seq = db.execute("SELECT coalesce(max(seq),0) FROM menu_changes").fetchone()[0]
+    active = sorted((sku, p["catalog_version_id"]) for sku, p in menu.items() if p["sellable"])
+    return digest([menu_revision(db), seq, [list(pair) for pair in active]])
+
+
 def cursor(db):
-    row = db.execute("""SELECT coalesce(max(event_seq),0),
-        (SELECT coalesce(max(version),0) FROM menu_imports),
+    row = db.execute(
+        """SELECT coalesce(max(event_seq),0), ? + (SELECT coalesce(max(seq),0) FROM menu_changes),
         (SELECT coalesce(max(seq),0) FROM addons),
         (SELECT count(*) FROM bank_checks), (SELECT count(*) FROM quarantined)
-        FROM events""").fetchone()
+        FROM events""",
+        (menu_revision(db),),
+    ).fetchone()
     return "-".join(map(str, row))
 
 
-def _view(row, owner, unverified, sauces):
+def _view(row, owner, unverified, sauces, *, record):
+    full = owner or record
     order = row["order"]
     lines = []
-    for item in order["items"]:
+    for position, item in enumerate(order["items"], 1):
         key = item["item_instance_id"]
-        if not owner and item["route"] != "kitchen":
+        selected = key in row["remake_items"]
+        if not full and (item["route"] != "kitchen" or (row["remake_items"] and not selected)):
             continue
         line = {k: item[k] for k in ("name", "size", "note", "route")}
         line.update(
             id=key,
+            position=position,
+            remake=selected,
             status=row["items"][key],
             cancelled=key in row["cancelled"],
             addons=[{"name": a["name"], "count": a["count"]} for a in item["addons"]],
@@ -49,7 +70,7 @@ def _view(row, owner, unverified, sauces):
                 if s["level"] != "normal"
             ],
         )
-        if owner:
+        if full:
             line["due_minor"] = item["due_minor"]
         lines.append(line)
     result = {k: row[k] for k in ("id", "revision", "number", "at", "status")}
@@ -58,30 +79,127 @@ def _view(row, owner, unverified, sauces):
         remake_reason=row["remedy"]["reason"] if row["remedy"] else None,
         refund_pending=bool(row["refund"]),
     )
-    if owner:
-        payment = row["payment"]
+    if full:
         result.update(
             method=order["payment_method"],
             received_minor=order["received_minor"],
             refunded_minor=row["delivered"],
-            bank_suffix=payment["bank_suffix"],
             needs_check=row["id"] in unverified,
-            refund_id=row["refund"]["refund_id"] if row["refund"] else None,
             reserved_minor=row["refund"]["calculation"]["refund_minor"] if row["refund"] else 0,
         )
+    if owner:
+        result.update(
+            bank_suffix=row["payment"]["bank_suffix"],
+            refund_id=row["refund"]["refund_id"] if row["refund"] else None,
+        )
     return result
+
+
+def _shift_orders(db, shift_id, history, owner, *, record=False):
+    sauces = {
+        (i, s): name
+        for i, s, name in db.execute(
+            "SELECT item_id,sauce_id,name FROM ordered_sauces WHERE shift_id=?", (shift_id,)
+        )
+    }
+    unverified = {e["entity_id"] for e in unchecked(db, history)} if owner or record else set()
+    orders = []
+    for row in project(history).values():
+        visible = _view(row, owner, unverified, sauces, record=record)
+        if owner or visible["lines"]:
+            orders.append(visible)
+    return orders
+
+
+def today():
+    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+
+
+def _record_shift(db, shift, number, owner, cashier):
+    events = read_events(db, shift["first_seq"] - 1, shift["last_seq"])
+    # Both roles may reconcile complete sales here. Keep payment identifiers owner-only.
+    orders = _shift_orders(db, shift["id"], events, owner, record=True)
+    by_id = {o["id"]: o for o in orders}
+    lines = {(o["id"], i["id"]): i for o in orders for i in o["lines"]}
+    for order in orders:
+        order["handovers"] = []
+        order["remakes"] = []
+    for event in events:
+        order = by_id.get(event["entity_id"])
+        if not order:
+            continue
+        kind, payload, at = event["event_type"], event["payload"], event["occurred_at"]
+        if kind in ("item_completed", "drink_ready"):
+            item = lines[(order["id"], payload["item_id"])]
+            item.setdefault("completions", []).append(
+                {"at": at, "cashier": event["actor_id"] == cashier}
+            )
+        elif kind == "order_handed_over":
+            order["handovers"].append(at)
+        elif kind == "remedy_created":
+            order["remakes"].append(
+                {"at": at, "reason": payload["reason"], "item_ids": payload["item_ids"]}
+            )
+        elif kind == "remedy_completed":
+            order["remakes"][-1]["completed_at"] = at
+        elif kind == "refund_approved":
+            refund = {"at": at, "amount_minor": payload["calculation"]["refund_minor"]}
+            if owner:
+                refund["reason"] = payload["calculation"]["decision_note"]
+            order.setdefault("refunds", []).append(refund)
+        elif kind == "refund_delivered":
+            order["refunds"][-1]["delivered_at"] = at
+    # Same deltas as closing. Approval reduces revenue before cash is returned.
+    totals = {
+        key: sum(e["effects"][key + "_delta_minor"] for e in events)
+        for key in ("cash", "bank", "revenue")
+    }
+    totals["refund"] = sum(o["refunded_minor"] for o in orders)
+    totals["pending"] = sum(o["reserved_minor"] for o in orders)
+    return {
+        "id": shift["id"],
+        "number": number,
+        "closed": shift["last_seq"] is not None,
+        "orders": orders[::-1],
+        "totals": totals,
+    }
+
+
+def fulfillment(path, token, business_date=None):
+    """Use the same Taiwan business day as the reports, even for overnight shifts."""
+    with connection(path) as db:
+        actor = current(db, token)
+        owner = actor["username"] == "owner"
+        day = business_date.isoformat() if business_date else today()
+        cashier = db.execute("SELECT id FROM users WHERE username='owner'").fetchone()[0]
+        shifts = db.execute(
+            "SELECT id,first_seq,last_seq FROM shifts WHERE business_date=? ORDER BY first_seq",
+            (day,),
+        ).fetchall()
+        return {
+            "actor_id": actor["id"],
+            "cursor": cursor(db),
+            "business_date": day,
+            "shifts": [
+                _record_shift(db, row, n, owner, cashier) for n, row in enumerate(shifts, 1)
+            ],
+        }
 
 
 def state(path, token):
     with connection(path) as db:
         actor = current(db, token)
         owner = actor["username"] == "owner"
-        menu = catalog(db)
+        menu = catalog(db, include_hidden=True)
+        hidden = hidden_skus(db)
+        removed = []
         shift = db.execute("SELECT * FROM shifts WHERE last_seq IS NULL").fetchone()
         sold = {r[0] for r in db.execute("SELECT sku_id FROM availability WHERE unavailable=1")}
         variants = []
         for sku, p in menu.items():
             if not p["sellable"]:
+                continue
+            if sku in hidden and not owner:
                 continue
             item = {
                 "sku_id": sku,
@@ -96,9 +214,13 @@ def state(path, token):
                     catalog_version_id=p["catalog_version_id"],
                     sauces=p["sauces"],
                 )
-            variants.append(item)
+            if sku in hidden:
+                removed.append(item)
+            else:
+                variants.append(item)
         result = {
             "actor": actor,
+            "today": today(),
             "cursor": cursor(db),
             "menu": variants,
             "shift_id": shift["id"] if shift else None,
@@ -106,6 +228,11 @@ def state(path, token):
             "counted": False,
         }
         if owner:
+            result["removed_menu"] = removed
+            result["menu_token"] = menu_token(db, menu)
+            result["menu_version"] = db.execute("SELECT max(version) FROM menu_imports").fetchone()[
+                0
+            ]
             result["addons"] = list(addons(db).values())
             result["expires_at"] = db.execute(
                 "SELECT expires_at FROM sessions WHERE token_hash=?", (token_hash(token),)
@@ -115,19 +242,8 @@ def state(path, token):
             ).fetchone()
             result["last_closed_id"] = last[0] if last else None
         if shift:
-            sauces = {
-                (i, s): name
-                for i, s, name in db.execute(
-                    "SELECT item_id,sauce_id,name FROM ordered_sauces WHERE shift_id=?",
-                    (shift["id"],),
-                )
-            }
             history = read_events(db, shift["first_seq"] - 1)
-            unverified = {e["entity_id"] for e in unchecked(db, history)} if owner else set()
-            for row in project(history).values():
-                visible = _view(row, owner, unverified, sauces)
-                if owner or visible["lines"]:
-                    result["orders"].append(visible)
+            result["orders"] = _shift_orders(db, shift["id"], history, owner)
             result["counted"] = any(e["event_type"] == "cash_counted" for e in history)
             if owner and result["counted"]:
                 count, _, expected, delta = _balance(history)

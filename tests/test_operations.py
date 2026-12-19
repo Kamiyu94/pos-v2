@@ -10,6 +10,7 @@ import sys
 from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest.mock import DEFAULT, Mock, call, patch
+from uuid import UUID
 from zipfile import ZipFile
 
 import pytest
@@ -182,6 +183,83 @@ def test_pointer_retry_limit_and_unrelated_errors(station):
     ):
         station.current()
     sleep.assert_not_called()
+
+
+def test_windows_job_uses_unique_name_and_owns_process():
+    api = Mock()
+    job = Mock(JobObjectExtendedLimitInformation=9, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE=0x2000)
+    names = set()
+    with (
+        patch.object(runtime.os, "name", "nt"),
+        patch.dict(sys.modules, {"win32job": job, "win32api": api}),
+    ):
+        for _ in range(2):
+            api.reset_mock()
+            job.reset_mock()
+            job.QueryInformationJobObject.return_value = {
+                "BasicLimitInformation": {"LimitFlags": 1}
+            }
+            handle = runtime.windows_job()
+            job.CreateJobObject.assert_called_once()
+            security, name = job.CreateJobObject.call_args.args
+            assert security is None
+            identifier = UUID(name.removeprefix("PeiDingTest_"))
+            assert identifier.version == 4 and name == "PeiDingTest_" + identifier.hex
+            names.add(name)
+            assert handle is job.CreateJobObject.return_value
+            job.QueryInformationJobObject.assert_called_once_with(handle, 9)
+            job.SetInformationJobObject.assert_called_once_with(
+                handle, 9, {"BasicLimitInformation": {"LimitFlags": 0x2001}}
+            )
+            api.GetCurrentProcess.assert_called_once_with()
+            job.AssignProcessToJobObject.assert_called_once_with(
+                handle, api.GetCurrentProcess.return_value
+            )
+    assert len(names) == 2
+
+
+@pytest.mark.parametrize("exit_code", [1, 0])
+def test_launch_reports_early_worker_exit(station, exit_code):
+    host = runtime.Station(station.root)
+    with (
+        patch.object(runtime.socket, "socket"),
+        patch.object(host, "worker") as worker,
+        patch.object(host, "health") as health,
+        pytest.raises(MaintenanceError, match=r"主服務啟動異常.*service\.log") as error,
+    ):
+        worker.return_value.poll.return_value = exit_code
+        host.launch(station.original)
+    worker.assert_called_once_with("host", station.original)
+    health.assert_not_called()
+    assert "未能通過門市連線檢查" not in str(error.value)
+
+
+def test_launch_rechecks_worker_after_successful_health_probe(station):
+    host = runtime.Station(station.root)
+    with (
+        patch.object(runtime.socket, "socket"),
+        patch.object(host, "worker") as worker,
+        patch.object(host, "health", return_value=True) as health,
+        pytest.raises(MaintenanceError, match=r"主服務啟動異常.*service\.log"),
+    ):
+        worker.return_value.poll.side_effect = [None, 1]
+        host.launch(station.original)
+    health.assert_called_once_with(station.original)
+
+
+def test_launch_reports_timeout_only_for_running_worker(station):
+    host = runtime.Station(station.root)
+    with (
+        patch.object(runtime.socket, "socket"),
+        patch.object(host, "worker") as worker,
+        patch.object(host, "health", return_value=False) as health,
+        patch.object(runtime.time, "monotonic", side_effect=[0, 1, 25]),
+        patch.object(runtime.time, "sleep"),
+        pytest.raises(MaintenanceError, match="未能通過門市連線檢查"),
+    ):
+        worker.return_value.poll.return_value = None
+        host.launch(station.original)
+    health.assert_called_once_with(station.original)
 
 
 @pytest.mark.parametrize("timeouts", [0, 1, 2])

@@ -141,15 +141,45 @@ def shifts(p, url, folder, erp):
         p.locator("#sync").get_by_text("僅收現金", exact=False).wait_for()
 
     def invalidate_storage():
-        p.evaluate("Object.defineProperty(window,'indexedDB',{value:undefined,configurable:true})")
+        p.evaluate("""() => {
+            window.savedIDB = window.indexedDB
+            Object.defineProperty(window,'indexedDB',{value:undefined,configurable:true})
+        }""")
 
     def restore_storage():
-        p.evaluate("delete window.indexedDB")
+        p.evaluate("""() => {
+            Object.defineProperty(window,'indexedDB',{value:window.savedIDB,configurable:true})
+            delete window.savedIDB
+        }""")
 
     p.goto(url)
     enter_password(p, PASSWORD)
     click("登入")
     click("菜單")
+    click("匯入 ERP 菜單")
+    demo = Path(__file__).resolve().parents[1] / "docs/phase-2/demo-menu.json"
+    p.locator("input[type=file]").set_input_files(demo)
+    with p.expect_download():
+        click("套用菜單")
+    assert not button(p, "清除測試菜單").is_visible()
+    p.get_by_text("進階設定", exact=True).click()
+    click("清除測試菜單")
+    enter_password(p, PASSWORD, leave_visible=True)
+    click("返回")
+    click("清除測試菜單")
+    enter_password(p, "incorrect")
+    click("確認清除")
+    p.get_by_text("店主密碼不正確", exact=True).wait_for()
+    invalidate_storage()
+    enter_password(p, PASSWORD)
+    click("確認清除")
+    p.locator("#form .error").get_by_text("無法讀取本機訂單", exact=False).wait_for()
+    restore_storage()
+    enter_password(p, PASSWORD, leave_visible=True)
+    click("確認清除")
+    p.get_by_text("尚未匯入商品", exact=True).wait_for()
+    assert not button(p, "清除測試菜單").count()
+    print("PASS demo menu reset: cancel, wrong password, unavailable IndexedDB, owner confirmation")
     click("匯入 ERP 菜單")
     p.locator("input[type=file]").set_input_files(
         {
@@ -167,6 +197,10 @@ def shifts(p, url, folder, erp):
     print("PASS real ERP export_menu -> file upload -> menu_receipt; SW active")
     click("點餐")
     opening()
+    click("菜單")
+    p.get_by_text("進階設定", exact=True).click()
+    assert button(p, "清除測試菜單").is_disabled()
+    click("點餐")
     p.locator(".product").filter(has_text="$65").click()
     p.get_by_text("本次點餐 · 1 份", exact=True).wait_for()
     p.reload()
@@ -183,8 +217,27 @@ def shifts(p, url, folder, erp):
     assert not rows() and not ctx.request.get(url + "/api/state").json()["orders"]
     button(other, "移除").click()
     p.get_by_text("本次點餐 · 1 份", exact=True).wait_for()
-    other.close()
     print("PASS stale confirmation from a second tab rejected without payment")
+    click("收款")
+    button(other, "菜單").click()
+    button(other, "管理菜單").click()
+    other.locator(".menu-option").filter(has_text="$65").click()
+    button(other, "移除選取項目").click()
+    enter_password(other, PASSWORD)
+    button(other, "確認移除").click()
+    button(other, "已移除（1）").wait_for()
+    click("確認收款")
+    p.locator("#form .error").get_by_text("草稿含已移除", exact=False).wait_for()
+    click("返回")
+    assert not rows() and not ctx.request.get(url + "/api/state").json()["orders"]
+    button(other, "已移除（1）").click()
+    button(other, "全選").click()
+    button(other, "恢復選取項目").click()
+    enter_password(other, PASSWORD)
+    button(other, "確認恢復").click()
+    p.locator(".product").filter(has_text="$65").wait_for()
+    other.close()
+    print("PASS removal during confirmation blocks payment and preserves the draft")
     click("關帳")
     click("返回點餐")
     click("清空")

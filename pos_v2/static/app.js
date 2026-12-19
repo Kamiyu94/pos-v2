@@ -10,7 +10,11 @@ import {
   login,
   register,
   config,
+  manageMenu,
   board,
+  records,
+  recordList,
+  remakeForm,
   active,
   password,
   reason,
@@ -21,6 +25,8 @@ import {
 } from './views.js?v=3'
 const $ = (selector) => document.querySelector(selector)
 const uuid = () => crypto.randomUUID()
+const selectedSkus = new Set()
+let menuMode = null
 const main = $('main'),
   modal = $('dialog'),
   form = $('#form')
@@ -54,10 +60,18 @@ const messages = {
   MENU_CHANGED: '菜單已更新，請移除舊品項後重新選取',
   MENU_HASH_MISMATCH: '檔案內容不一致，請重新從 ERP 匯出',
   MENU_STALE: '這是舊版菜單',
+  MENU_SOURCE_CHANGED: '菜單來自其他 ERP，請先關帳，再到「菜單 → 進階設定」清除測試菜單。',
+  MENU_SELECTION_STALE: '菜單已更新，請返回重新勾選。',
+  SKU_UNAVAILABLE: '品項已移除，請重新查看菜單。',
+  MENU_RESET_STALE: '菜單或班次已變更，請返回重新核對。',
+  SHIFT_EXISTS: '目前已有班次，請先完成關帳。',
   MENU_INVALID: '菜單格式有誤',
   BANK_MISMATCH: '轉帳金額或末碼不符，請重新核對',
   BANK_CONFIRMATION_REQUIRED: '請先確認銀行入帳',
   INSUFFICIENT_CASH: '實收金額不足',
+  REMAKE_ITEMS_INVALID: '餐點已變更，請返回重新勾選要補做的品項',
+  REMAKE_DETAIL_REQUIRED: '選擇「其他」時請填寫補做原因',
+  ORDER_UNAVAILABLE: '這筆訂單目前無法操作，請返回查看最新進度',
   ORDER_CHANGED: '訂單已更新，請返回查看最新進度',
   ORDER_ALREADY_PAID: '本單已收款，請查看出餐進度',
   ORDER_NOT_READY: '還有餐點未完成',
@@ -136,6 +150,9 @@ function submission(f) {
   return data
 }
 function signedOut() {
+  history = false
+  menuMode = null
+  selectedSkus.clear()
   feed?.close()
   feed = null
   state = null
@@ -217,12 +234,23 @@ function render() {
   if (queued?.length === 0 && !cart.length && !modal.open) $('#update small').textContent = ''
   if (owner && tab === 'sync') main.innerHTML = queueList(queued)
   else if (owner && tab === 'report') main.innerHTML = reports(reportRows)
+  else if (tab === 'menu' && owner && menuMode && s.menu_token)
+    main.innerHTML = manageMenu(s, menuMode === 'removed', selectedSkus)
   else if (tab === 'menu') main.innerHTML = config(s, owner)
-  else if (!s.shift_id)
-    main.innerHTML = `<section class="panel stack login"><h1>尚未開班</h1>${owner ? btn('open', '輸入開班現金', 'primary') : '請等候收銀台開班'}${owner && s.last_closed_id ? btn('export', '匯出本班 ERP 關帳檔（ZIP）', '', s.last_closed_id) : ''}</section>`
+  else if (tab === 'board' && history) {
+    const input = document.activeElement
+    const selection = input?.id === 'record-query' && [input.selectionStart, input.selectionEnd]
+    main.innerHTML = records(history.data, history, owner, s, offline)
+    if (selection) {
+      const search = $('#record-query')
+      search.focus({ preventScroll: true })
+      search.setSelectionRange(...selection)
+    }
+  } else if (!s.shift_id)
+    main.innerHTML = `<section class="panel stack login"><h1>尚未開班</h1>${owner ? btn('open', '輸入開班現金', 'primary') : '請等候收銀台開班'}${tab === 'board' ? btn('history', '出餐記錄') : ''}${owner && s.last_closed_id ? btn('export', '匯出本班 ERP 關帳檔（ZIP）', '', s.last_closed_id) : ''}</section>`
   else if (tab === 'close' || (s.counted && tab === 'sale')) main.innerHTML = closing()
   else if (tab === 'sale') main.innerHTML = register(s, cart)
-  else main.innerHTML = board(s, owner, history)
+  else main.innerHTML = board(s, owner)
 }
 async function local() {
   const current = state
@@ -246,6 +274,11 @@ async function take(next, disconnected = false) {
     oldVersion = version
   offline = disconnected || !navigator.onLine
   const prior = state
+  if (prior?.menu_token !== next.menu_token) {
+    if (selectedSkus.size && !modal.open) notice('菜單已更新，請重新勾選。')
+    selectedSkus.clear()
+    if (!next.menu_version) menuMode = null
+  }
   if (prior?.shift_id !== next.shift_id) $('#notice').hidden = true
   if (!prior || prior.actor.id !== next.actor.id) {
     modal.close()
@@ -265,10 +298,7 @@ async function take(next, disconnected = false) {
       queued = null
     }
   } else if (prior?.actor.username === 'owner') await queue.invalidate().catch(() => {})
-  if (prior?.shift_id !== next.shift_id) {
-    modal.close()
-    history = false
-  }
+  if (prior?.shift_id !== next.shift_id) modal.close()
   if (prior && prior.cursor !== next.cursor) {
     const alerts = []
     for (const o of next.orders) {
@@ -280,13 +310,23 @@ async function take(next, disconnected = false) {
       else if (!owner && o.lines.some((i, n) => i.cancelled && !old?.lines[n]?.cancelled))
         alerts.push('#' + o.number + ' 有餐點取消')
     }
-    if (alerts.length) {
-      history = false
-      alertOrder(alerts.join('、'))
+    if (alerts.length) alertOrder(alerts.join('、'))
+  }
+  const view = history
+  const reload = view && !offline && (view.data.cursor !== next.cursor ||
+    (!view.day && view.data.business_date !== next.today))
+  if (reload) {
+    const data = await fetchRecords(view.day)
+    if (history === view) {
+      if (data.business_date !== view.data.business_date) view.shift = ''
+      view.data = data
     }
   }
   if (
+    reload ||
+    prior?.today !== next.today ||
     oldOffline !== offline ||
+    prior?.menu_token !== next.menu_token ||
     JSON.stringify(prior?.menu) !== JSON.stringify(next.menu) ||
     oldQueue !== JSON.stringify(queued) ||
     oldVersion !== version ||
@@ -407,6 +447,8 @@ async function flush(options) {
 }
 function payment() {
   if (!queued || !cart.length) throw queue.unavailable()
+  if (cart.some((i) => !state.menu.some((m) => m.sku_id === i.line.sku_id)))
+    throw new Error('草稿含已移除的餐點，請先移除該項或恢復販售。')
   if (cart.length > 200 || cart.some((i) => i.line.addons.length > 20) || total(cart) > 100000000000)
     throw new Error('本單超過單筆上限，請拆單收款。')
   const items = cart,
@@ -599,6 +641,21 @@ function countDialog(action) {
   $('.denoms').oninput = sum
   sum()
 }
+function remake(o, ref) {
+  ask('補做 · #' + o.number, remakeForm(o), '確認補做', (f) => {
+    const item_ids = f.getAll('items')
+    const reason = f.get('reason')
+    const detail = f.get('detail').trim()
+    if (!item_ids.length) throw new Error('請勾選要補做的餐點')
+    if (reason === '其他' && !detail) throw new Error(messages.REMAKE_DETAIL_REQUIRED)
+    return write('remake', { ...ref, item_ids, reason, detail })
+  })
+  $('.reasons').onchange = () => {
+    const other = form.elements.reason.value === '其他'
+    $('#detail-label').textContent = other ? '補做說明（必填）' : '補充說明（選填）'
+    form.elements.detail.required = other
+  }
+}
 function refund(o) {
   const ref = orderRef(o)
   ask(
@@ -643,10 +700,45 @@ function download(blob, name) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 15000)
 }
+function confirmMenuSelection() {
+  const hidden = menuMode === 'selling'
+  const items = (hidden ? state.menu : state.removed_menu).filter((m) => selectedSkus.has(m.sku_id))
+  if (!items.length || items.length !== selectedSkus.size) throw new Error(messages.MENU_SELECTION_STALE)
+  const menu_token = state.menu_token
+  const verb = hidden ? '移除' : '恢復'
+  ask(
+    `確認${verb} ${items.length} 項？`,
+    `<div class="menu-review">${items.map((m) => `<p>${esc(m.name)} · ${esc(m.size)}　${money(m.price_minor)}</p>`).join('')}</div>
+    <p>${hidden ? '只從門市菜單移除，已收款訂單照常出餐。可到「已移除」恢復。' : '將恢復到門市菜單，已售完的規格仍會標為售完。'}</p>` + password,
+    '確認' + verb,
+    async (f) => {
+      await write('menu/visibility', {
+        menu_token, hidden, sku_ids: items.map((m) => m.sku_id), password: f.get('password'),
+      })
+      notice(`已${verb} ${items.length} 項`)
+    },
+  )
+}
+function clearMenu() {
+  const snapshot = state
+  ask(
+    '清除測試菜單？',
+    `<p>將清除第 ${snapshot.menu_version} 版全部 ${snapshot.menu.length + snapshot.removed_menu.length} 個規格，並重設售完與移除標記。舊菜單、回執、訂單、帳務及付費加料會保留。</p>
+     <p>請先備妥新菜單 JSON。清除後需重新匯入才能點餐。</p>` + password,
+    '確認清除',
+    async (f) => {
+      await queue.guardMenuClear(snapshot, (pending) =>
+        api('menu/clear', { cursor: snapshot.cursor, pending, password: f.get('password') }),
+      )
+      await refresh()
+      notice('已清除測試菜單。請選「匯入 ERP 菜單」套用新檔。')
+    },
+  )
+}
 function importMenu() {
   ask(
     '匯入 ERP 菜單',
-    '<label>選取 ERP 菜單 JSON（peiding-menu.v1）<input type="file" name="file" accept=".json" required></label><p>套用後自動下載回執 JSON，請帶回 ERP。</p>',
+    '<label>選取 ERP 菜單 JSON（peiding-menu.v1）<input type="file" name="file" accept=".json" required></label><p>套用後自動下載回執 JSON。這是測試帳本，請勿將回執匯入正式 ERP。</p>',
     '套用菜單',
     async (f) => {
       const file = f.get('file')
@@ -666,6 +758,22 @@ function importMenu() {
     },
   )
 }
+async function fetchRecords(day) {
+  let data
+  try {
+    data = await api('fulfillment' + (day ? '?business_date=' + encodeURIComponent(day) : ''))
+  } catch (e) {
+    if (e.rejected) throw e
+    throw new Error('出餐記錄需要主機連線，請確認網路後再查詢。')
+  }
+  if (data.actor_id !== state?.actor.id) throw new Error('帳號已切換，請重新查詢')
+  return data
+}
+async function openRecords(day = '') {
+  const data = await fetchRecords(day)
+  history = { data, day, shift: '', query: '', kind: 'all' }
+  render()
+}
 async function click(action, id) {
   const [key, line] = id.split(':')
   const o = state.orders.find((x) => x.id === key)
@@ -681,6 +789,8 @@ async function click(action, id) {
     return
   }
   if (action === 'tab') {
+    menuMode = null
+    selectedSkus.clear()
     $('#notice').hidden = true
     if (id === 'report') reportRows = await api('reports')
     tab = id
@@ -689,10 +799,12 @@ async function click(action, id) {
     return
   }
   if (action === 'history') {
-    history = !history
+    if (!history) return openRecords()
+    history = false
     render()
     return
   }
+  if (action === 'today') return openRecords()
   if (action === 'save') {
     const row = queued.find((r) => r.seq === Number(id))
     return download(
@@ -738,6 +850,21 @@ async function click(action, id) {
       },
     )
   if (action === 'import') return importMenu()
+  if (action === 'manage-menu') {
+    menuMode = id === 'removed' ? 'removed' : 'selling'
+    selectedSkus.clear()
+    return render()
+  }
+  if (action === 'select-menu') {
+    selectedSkus.clear()
+    if (id === 'all') {
+      const items = menuMode === 'removed' ? state.removed_menu : state.menu
+      for (const item of items) selectedSkus.add(item.sku_id)
+    }
+    return render()
+  }
+  if (action === 'apply-menu') return confirmMenuSelection()
+  if (action === 'clear-menu') return clearMenu()
   if (action === 'addon')
     return ask(
       '新增加料',
@@ -774,7 +901,8 @@ async function click(action, id) {
   if (action === 'pay') return payment()
   if (action === 'edit') return edit(Number(id))
   if (action === 'add') {
-    const p = state.menu[Number(id)]
+    const p = state.menu.find((m) => m.sku_id === id)
+    if (!p || p.sold_out) throw new Error(messages.MENU_CHANGED)
     await persist([
       ...cart,
       {
@@ -826,10 +954,7 @@ async function click(action, id) {
             refund_id: o.refund_id,
           }),
       )
-    if (action === 'remake')
-      return ask('補做 · #' + o.number, reason, '通知補做', (f) =>
-        write('remake', { ...ref, reason: f.get('reason') }),
-      )
+    if (action === 'remake') return remake(o, ref)
     if (action === 'handover') return write('handover', ref)
     if (['finish', 'complete', 'accept', 'start'].includes(action))
       return write('progress', { ...ref, action: line ? 'complete' : action, item_id: line })
@@ -837,6 +962,31 @@ async function click(action, id) {
   render()
   if (action === 'add' || action === 'copy') $('.cartlist').scrollTop = 1e6
 }
+main.addEventListener('input', (e) => {
+  if (history && e.target.id === 'record-query') {
+    history.query = e.target.value
+    $('#record-list').innerHTML = recordList(history.data, history, owner, state, offline)
+  }
+})
+main.addEventListener('change', (e) => {
+  const input = e.target
+  if (history && input.id === 'record-day') {
+    const day = input.value
+    input.value = history.data.business_date
+    return run(() => openRecords(day))
+  }
+  if (history && ['record-shift', 'record-kind'].includes(input.id)) {
+    if (input.id === 'record-shift') history.shift = input.value
+    else history.kind = input.value
+    return render()
+  }
+  if (!input.matches('.menu-option input')) return
+  if (input.checked) selectedSkus.add(input.value)
+  else selectedSkus.delete(input.value)
+  $('.menu-selection b').textContent = `已選取 ${selectedSkus.size} 項`
+  $('[data-action="apply-menu"]').disabled = !selectedSkus.size
+  $('[data-action="select-menu"][data-id=""]').disabled = !selectedSkus.size
+})
 document.addEventListener('pointerdown', (e) => {
   // Keep the input focused and the tablet keyboard open while checking a password.
   if (e.target.closest('.password-toggle')) e.preventDefault()

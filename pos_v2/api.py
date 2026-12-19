@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from . import archive, auth
 from .contracts import DomainError
-from .db import connection
+from .db import connection, prepare_menu_visibility
 from .routes import router
 
 
@@ -40,6 +40,7 @@ def create_app(path: Path, origin: str, *, erp_trust=None) -> FastAPI:
             raise DomainError("ACCOUNTS_INCOMPLETE")
     with connection(path, write=True) as db:
         archive.prepare(db)
+        prepare_menu_visibility(db)
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     attempts = deque()
 
@@ -52,6 +53,8 @@ def create_app(path: Path, origin: str, *, erp_trust=None) -> FastAPI:
                 return JSONResponse({"error": "SAME_ORIGIN_REQUIRED"}, 403)
             if request.url.path in (
                 "/api/login",
+                "/api/menu/clear",
+                "/api/menu/visibility",
                 "/api/refunds/approve",
                 "/api/payments/review",
                 "/api/shifts/approve",

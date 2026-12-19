@@ -348,8 +348,9 @@
   <section class="hero">
     <span class="hero-badge">沛鼎 POS v2 · 隔離測試版（TEST）安裝手冊</span>
     <h1>Windows 主機與平板安裝手冊（一步一步照貼就行）</h1>
-    <p>這份手冊帶你把測試版裝到門市設備上。全程拆成<strong>「Windows 筆電準備 → 初始化與建立捷徑 → 兩台 Android 平板連線」</strong>三個階段，約 20 分鐘完成。開始前請先確認安裝檔資料夾（或隨身碟）已備妥 <code>windows/</code>、<code>pos-test-0.4.0.zip</code>、<code>pos-test.pub</code> 與 <code>caddy.exe</code>。下方的 IP 與資料夾改完後，整份文件裡的所有指令會自動同步更新，直接按「複製」貼上即可。</p>
+    <p>這份手冊帶你把測試版裝到門市設備上。全程拆成<strong>「Windows 筆電準備 → 初始化與建立捷徑 → 兩台 Android 平板連線」</strong>三個階段，約 20 分鐘完成。開始前請先確認安裝檔資料夾（或隨身碟）已備妥 <code>windows/</code>、<code>pos-test-0.4.1.zip</code>、<code>pos-test.pub</code> 與 <code>caddy.exe</code>。下方的 IP 與資料夾改完後，整份文件裡的所有指令會自動同步更新，直接按「複製」貼上即可。</p>
 
+    <div class="callout"><strong>已經裝了 0.4.0？</strong> 請勿重新初始化。先依階段 4 更新 Windows 維運工具與 POS 程式。</div>
     <div class="config-box">
       <div class="config-title">⚙️ 先填這三格，底下所有指令會自動幫你代換好：</div>
       <div class="config-grid">
@@ -489,7 +490,7 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
       <p>執行初始化指令，畫面會依序詢問「<strong>店主密碼</strong>（收銀平板用）」與「<strong>出餐人員密碼</strong>（廚房平板用）」——請設定<strong>至少 8 碼且兩組不可相同</strong>的密碼：</p>
       <div class="code-wrap">
         <button type="button" class="copy-btn">複製</button>
-        <pre><code data-tpl="& $python -I -B .\windows\manage.py setup {IP} '{USB}\pos-test-0.4.0.zip' '{USB}\pos-test.pub'"></code></pre>
+        <pre><code data-tpl="& $python -I -B .\windows\manage.py setup {IP} '{USB}\pos-test-0.4.1.zip' '{USB}\pos-test.pub'"></code></pre>
       </div>
       <p>看到印出 <code>測試帳本安裝完成。</code> 即成功（此時會自動建立第一份 <code>initial</code> 初始備份與 <code>current.txt</code>）。</p>
     </div>
@@ -599,6 +600,10 @@ $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\pyth
           <tr>
             <td>按桌面捷徑閃一下沒反應</td>
             <td>打開 <code data-tpl="{DIR}\service.log"></code> 看最後幾行錯誤訊息，或在 PowerShell 執行 <code>&amp; .\.venv\Scripts\python.exe -I -B .\windows\manage.py status</code> 檢視狀態。</td>
+          </tr>
+          <tr>
+            <td>從 0.4.0 更新到 0.4.1 要多做什麼？</td>
+            <td>完成同步、交餐及關帳後，先用桌面捷徑備份並安全關閉 POS。請維護人員把新版維運工具解壓到暫存資料夾，將舊 <code>windows/runtime.py</code> 備份到安裝目錄外，只替換這個檔案。按「啟動 POS」確認正常，再依下方步驟選取 <code>pos-test-0.4.1.zip</code> 更新。若啟動異常，先安全關閉並還原原檔。請勿重跑初始化或清除 Chrome 資料。</td>
           </tr>
           <tr>
             <td>以後收到新版通知要怎麼更新？</td>

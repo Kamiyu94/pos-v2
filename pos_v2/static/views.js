@@ -12,8 +12,8 @@ const passwordField = (id, label) => `
   <div class="password-field">
     <label for="${id}">${label}</label>
     <div class="password-control">
-      <input id="${id}" name="password" type="password" required autocomplete="off"
-        autocapitalize="none" autocorrect="off" spellcheck="false" ${id === 'owner-password' ? 'maxlength="256"' : ''}>
+      <input id="${id}" name="password" type="password" required maxlength="256" autocomplete="off"
+        autocapitalize="none" autocorrect="off" spellcheck="false">
       <button type="button" class="password-toggle" aria-controls="${id}" aria-label="顯示密碼" aria-pressed="false">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -71,10 +71,7 @@ export function login() {
 export function register(s, cart) {
   const products = s.menu
     .map(
-      (
-        m,
-        i,
-      ) => `<button data-action="add" data-id="${i}" class="product" ${m.sold_out || m.price_minor % 100 ? 'disabled' : ''}>
+      (m) => `<button data-action="add" data-id="${m.sku_id}" class="product" ${m.sold_out || m.price_minor % 100 ? 'disabled' : ''}>
     <b>${esc(m.name)}</b><span class="tag">${esc(m.size)}</span>
     <span class="row"><strong>${m.sold_out ? '已售完' : m.price_minor % 100 ? '請確認售價' : money(m.price_minor)}</strong><em>＋</em></span></button>`,
     )
@@ -89,7 +86,7 @@ export function register(s, cart) {
     )
     .join('')
   return `<div class="layout"><section class="stack"><div class="row"><h1>選擇餐點</h1><span class="muted">點一下加一份</span></div>
-    ${products ? `<div class="grid">${products}</div>` : empty('沒有可販售的餐點，請到「菜單」匯入 ERP 菜單。')}</section>
+    ${products ? `<div class="grid">${products}</div>` : empty(s.removed_menu?.length ? '目前沒有販售中的餐點。請到「管理菜單」恢復品項。' : '沒有可販售的餐點，請到「菜單」匯入 ERP 菜單。')}</section>
     <aside class="panel cart"><div class="row"><h2>本次點餐 · ${cart.length} 份</h2>${cart.length ? btn('clear', '清空') : ''}</div>
     <div class="cartlist">${lines || empty('點選左側餐點開始')}</div>
     <div class="row">應收金額 <span class="price">${money(total(cart))}</span></div>
@@ -97,24 +94,80 @@ export function register(s, cart) {
 }
 
 export function config(s, owner) {
-  return `<section class="stack"><div class="row"><h1>菜單與售完</h1>${owner ? btn('import', '匯入 ERP 菜單', 'primary') : ''}</div>
+  return `<section class="stack"><div class="row"><h1>菜單與售完</h1>
+    ${owner ? `<div class="actions">${s.menu_version ? btn('manage-menu', '管理菜單') : ''}${btn('import', '匯入 ERP 菜單', 'primary')}</div>` : ''}</div>
     <div class="board">${
       s.menu
         .map(
           (m) => `<div class="panel row"><b>${esc(m.name)} · ${esc(m.size)}</b>
     ${btn('stock', m.sold_out ? '恢復供應' : '設為售完', m.sold_out ? 'accent' : '', m.sku_id, !s.shift_id || s.counted)}</div>`,
         )
-        .join('') || empty('尚未匯入商品')
+        .join('') || empty(s.removed_menu?.length ? '請到「管理菜單 → 已移除」恢復品項。' : '尚未匯入商品')
     }</div>
     ${
       owner
         ? `<div class="row"><h2>付費加料</h2>${btn('addon', '＋ 新增加料')}</div>
     <div class="board">${s.addons.map((a) => `<div class="panel row">${esc(a.name)} · ${money(a.unit_price_minor)}${btn('retire', '下架', '', a.addon_id)}</div>`).join('')}</div>`
         : ''
-    }</section>`
+    }
+    ${owner && s.menu_version ? `<details class="panel advanced">
+      <summary>進階設定</summary>
+      <div class="row">
+        <div><b>測試菜單 · 第 ${s.menu_version} 版</b>
+        <p class="muted">${s.shift_id ? '請先完成同步與關帳，才能清除。' : '只有更換 ERP 來源才需清除整份菜單。一般移除請用「管理菜單」。'}</p></div>
+        ${btn('clear-menu', '清除測試菜單', 'danger', '', !!s.shift_id)}
+      </div></details>` : ''}</section>`
 }
 
-function ticket(o, owner, locked) {
+export function manageMenu(s, removed, selected) {
+  const items = removed ? s.removed_menu : s.menu
+  return `<section class="stack menu-manager">
+    <div class="row"><h1>管理菜單</h1>${btn('tab', '完成', '', 'menu')}</div>
+    <div class="row">
+      <div class="menu-switch">
+        <button type="button" data-action="manage-menu" data-id="" aria-pressed="${!removed}">目前販售（${s.menu.length}）</button>
+        <button type="button" data-action="manage-menu" data-id="removed" aria-pressed="${removed}">已移除（${s.removed_menu.length}）</button>
+      </div>
+      <div class="actions">${btn('select-menu', '全選', '', 'all', !items.length)}${btn('select-menu', '取消選取', '', '', !selected.size)}</div>
+    </div>
+    <p class="muted">${removed ? '恢復後使用 ERP 最新生效的售價，原本的售完標記會保留。' : '勾選要從點餐畫面移除的規格。暫時缺貨請回上一頁設定售完。'}</p>
+    <div class="board">${items.map((m) => `<label class="panel menu-option">
+      <input type="checkbox" value="${m.sku_id}" ${selected.has(m.sku_id) ? 'checked' : ''}>
+      <span>${esc(m.name)} · ${esc(m.size)}${m.sold_out ? '（售完）' : ''}</span><b>${money(m.price_minor)}</b>
+    </label>`).join('') || empty(removed ? '目前沒有已移除的品項' : '沒有販售中的餐點，可從「已移除」恢復。')}</div>
+    <div class="panel row menu-selection"><b aria-live="polite">已選取 ${selected.size} 項</b>
+      ${btn('apply-menu', removed ? '恢復選取項目' : '移除選取項目', removed ? 'primary' : 'danger', '', !selected.size)}
+    </div>
+  </section>`
+}
+
+const lineTitle = (i) => `${i.position}. ${esc(i.name)} · ${esc(i.size)}`
+
+export function remakeForm(o) {
+  const choices = o.lines.filter((i) => !i.cancelled).map((i) =>
+    `<label class="remake-choice">
+      <input type="checkbox" name="items" value="${i.id}">
+      <span>${lineTitle(i)}${i.route === 'cashier_drink' ? '（收銀製作）' : ''}
+        ${extra(i) ? `<small>${esc(extra(i))}</small>` : ''}</span>
+    </label>`,
+  )
+  return `<fieldset class="remake-options">
+    <legend>選擇要補做的餐點（可多選）</legend>
+    ${choices.join('')}
+  </fieldset>
+  <fieldset class="remake-options reasons">
+    <legend>補做原因</legend>
+    ${['漏做', '製作錯誤', '餐點打翻', '其他'].map((name) =>
+      `<label class="remake-choice"><input type="radio" name="reason" value="${name}" required>${name}</label>`,
+    ).join('')}
+  </fieldset>
+  <label><span id="detail-label">補充說明（選填）</span>
+    <input name="detail" maxlength="490" placeholder="例如：誤加烏醋，請整碗重做">
+  </label>
+  <p class="muted">只補做勾選的餐點，沿用原單客製要求，不另收費。</p>`
+}
+
+function ticketActions(o, owner, locked) {
   const todo = o.lines.filter((i) => !i.cancelled && i.status !== 'completed')
   const actions = []
   if (!locked && !o.refund_pending && todo.length && active(o)) {
@@ -136,27 +189,124 @@ function ticket(o, owner, locked) {
         actions.push(btn('refund', '取消／退款', '', o.id))
     }
   }
+  return actions.length ? `<div class="actions">${actions.join('')}</div>` : ''
+}
+
+function ticket(o, owner, locked) {
   return `<article class="ticket stack ${o.status}"><div class="row"><strong class="number">#${esc(o.number)}</strong>
     <small>${new Date(o.at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })}</small>
     <span class="tag status">${o.refund_pending ? '待退現' : status[o.status]}</span></div>
     ${o.remake_reason ? `<div class="note">補做 · ${esc(o.remake_reason)}</div>` : ''}
     <div>${o.lines
       .map(
-        (i) => `<div class="line"><div class="row"><b>${esc(i.name)} · ${esc(i.size)}</b>
+        (i) => `<div class="line"><div class="row"><b>${i.remake ? '<span class="remake-tag">補做</span> ' : ''}${lineTitle(i)}</b>
         ${i.cancelled ? '<span class="error">已取消</span>' : !owner && !o.refund_pending && i.status === 'started' ? btn('finish', '完成', '', o.id + ':' + i.id) : `<small>${status[i.status]}</small>`}</div>
         ${extra(i) ? `<div class="note">${esc(extra(i))}</div>` : ''}</div>`,
       )
       .join('')}</div>
     ${owner ? `<div class="row muted"><span>${o.method === 'cash' ? '現金' : '轉帳 · ' + esc(o.bank_suffix)} ${o.refunded_minor ? '已退 ' + money(o.refunded_minor) : ''}</span><b>${money(o.received_minor - o.refunded_minor)}</b></div>` : ''}
-    <div class="actions">${actions.join('')}</div></article>`
+    ${ticketActions(o, owner, locked)}</article>`
 }
 
-export function board(s, owner, history) {
-  const orders = s.orders.filter((o) => (history ? !active(o) : active(o)))
-  if (history) orders.reverse()
-  return `<section class="stack"><div class="row"><h1>${history ? '已結束' : owner ? '出餐進度' : '廚房出餐'} · ${orders.length}</h1>
-    ${btn('history', history ? '返回進行中' : '查看已結束')}</div>
-    ${orders.length ? `<div class="board">${orders.map((o) => ticket(o, owner, s.counted)).join('')}</div>` : empty(history ? '本班尚無已結束的訂單' : '沒有待處理的訂單')}</section>`
+export function board(s, owner) {
+  const orders = s.orders.filter(active)
+  return `<section class="stack"><div class="row"><h1>${owner ? '出餐進度' : '廚房出餐'} · ${orders.length}</h1>
+    ${btn('history', '出餐記錄')}</div>
+    ${orders.length ? `<div class="board">${orders.map((o) => ticket(o, owner, s.counted)).join('')}</div>` : empty('沒有待處理的訂單')}</section>`
+}
+
+const time = (at) => new Date(at).toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })
+
+function remakeHistory(o) {
+  if (!o.remakes.length) return ''
+  const lines = new Map(o.lines.map((i) => [i.id, i]))
+  return o.remakes.map((r, n) => `<div class="remake-entry">
+    <b>第 ${n + 1} 次補做 · ${time(r.at)}</b>
+    <p>${esc(r.reason)}</p>
+    ${r.item_ids.map((id) => lines.get(id)).filter(Boolean).map((i) =>
+      `<p>${lineTitle(i)}${extra(i) ? ' · ' + esc(extra(i)) : ''}</p>`,
+    ).join('')}
+    <small>${r.completed_at ? '補做完成 ' + time(r.completed_at) : '補做中'}</small>
+  </div>`).join('')
+}
+
+function recordCard(o, owner, live) {
+  const handed = o.handovers.map(time).join('、')
+  const amounts = `<div class="row summary">
+    <span>${o.method === 'cash' ? '現金' : o.bank_suffix ? '轉帳 · ' + esc(o.bank_suffix) : '轉帳'} ${money(o.received_minor)}
+      ${o.needs_check ? '<b class="error">待核對</b>' : ''}
+      ${o.refunded_minor ? ' · 已退現 ' + money(o.refunded_minor) : ''}
+      ${o.reserved_minor ? ' · 待退現 ' + money(o.reserved_minor) : ''}</span>
+    <b>淨額 ${money(o.received_minor - o.refunded_minor - o.reserved_minor)}</b>
+  </div>`
+  const current = live.get(o.id)
+  return `<article class="ticket record ${o.status}">
+    <div class="row"><b>第 ${o.shiftNumber} 班</b><strong class="number">#${esc(o.number)}</strong>
+      <small>下單 ${time(o.at)}</small><span class="tag">${status[o.status]}</span></div>
+    ${o.lines.map(i => `<div class="record-line">
+      <div class="row"><b>${lineTitle(i)} ${i.cancelled ? '（已取消）' : ''}</b>
+      ${money(i.due_minor)}</div>
+      ${extra(i) ? `<p class="note">${esc(extra(i))}</p>` : ''}
+      <small>${i.completions?.map(t => (t.cashier && i.route === 'kitchen' ? '代完成 ' : '完成 ') + time(t.at)).join('、') || (i.cancelled ? '未完成即取消' : status[i.status])}</small>
+    </div>`).join('')}
+    ${remakeHistory(o)}
+    ${handed ? `<p>交餐 ${handed}</p>` : ''}
+    ${(o.refunds || []).map(r => `<p class="error">退款 ${money(r.amount_minor)} · ${r.reason ? esc(r.reason) + ' · ' : ''}${r.delivered_at ? time(r.delivered_at) + ' 已退現' : '待退現'}</p>`).join('')}
+    ${amounts}
+    ${owner && current && current.revision === o.revision ? ticketActions(current, true, false) : ''}</article>`
+}
+
+export function recordList(data, filter, owner, state, offline) {
+  const live = new Map((offline || state.counted ? [] : state.orders).map(o => [o.id, o]))
+  const orders = data.shifts.filter(s => !filter.shift || s.id === filter.shift).reverse()
+    .flatMap(s => s.orders.map(o => ({ ...o, shiftNumber: s.number })))
+  const query = filter.query.trim().replace(/^#/, '')
+  const rows = orders.filter(o => {
+    const match = !query || o.number.includes(query) ||
+      o.lines.some(i => (i.name + i.size + i.note).includes(query)) ||
+      (owner && o.bank_suffix?.includes(query))
+    if (!match) return false
+    switch (filter.kind) {
+      case 'open': return !['handed', 'cancelled'].includes(o.status)
+      case 'handed': return o.status === 'handed'
+      case 'cancelled': return o.lines.some(i => i.cancelled)
+      case 'check': return o.needs_check || o.refund_pending
+      case 'remake': return o.remakes.length > 0
+      default: return true
+    }
+  })
+  return `<p class="muted">顯示 ${rows.length} / ${orders.length} 筆 · 新單在前</p>
+    <div class="board">${rows.map(o => recordCard(o, owner, live)).join('') || empty(orders.length ? '沒有符合條件的訂單' : '所選日期或班次沒有訂單')}</div>`
+}
+
+export function records(data, filter, owner, state, offline) {
+  const shifts = data.shifts.filter(s => !filter.shift || s.id === filter.shift)
+  const orders = shifts.flatMap(s => s.orders)
+  const amount = key => money(shifts.reduce((sum, s) => sum + s.totals[key], 0))
+  const options = [['all','全部訂單'], ['open','未交餐'], ['handed','已交餐'], ['cancelled','有取消品項'], ['remake','有補做'], ['check','待核對或退現']]
+  const handed = orders.filter(o => o.status === 'handed').length
+  const cancelled = orders.filter(o => o.status === 'cancelled').length
+  return `<section class="stack">
+    <div class="row"><h1>出餐記錄</h1>${btn('history', '返回進行中')}</div>
+    ${offline ? '<p class="error">目前離線，顯示上次查詢結果。請等連線恢復、待傳單同步完成後再對帳。</p>' : ''}
+    <div class="record-filter">
+      <label>營業日<input type="date" id="record-day" value="${data.business_date}" max="${state.today}"></label>
+      ${btn('today', '今天')}
+      <label>班次<select id="record-shift"><option value="">全部班次</option>${data.shifts.map(s =>
+        `<option value="${s.id}" ${s.id === filter.shift ? 'selected' : ''}>第 ${s.number} 班 · ${s.closed ? '已關帳' : '營業中'}</option>`).join('')}
+      </select></label></div>
+    <div class="panel record-summary">
+      <div class="row"><b>${filter.shift ? '本班' : '全日'}共 ${orders.length} 筆　已交餐 ${handed}　未交餐 ${orders.length - handed - cancelled}　已取消 ${cancelled}</b>
+        <strong class="price">營業淨額 ${amount('revenue')}</strong></div>
+      <p>現金淨收 ${amount('cash')}　銀行轉帳 ${amount('bank')}　已退現 ${amount('refund')}　待退現 ${amount('pending')}</p>
+      <small>合計只計入所選日期和班次已同步的訂單。營業淨額扣除核准退款，現金淨收扣除已退現款，不含開班零用金。</small>
+    </div>
+    <div class="record-filter">
+      <input type="search" aria-label="搜尋出餐記錄" id="record-query" value="${esc(filter.query)}" placeholder="單號、餐點、備註${owner ? '或轉帳末碼' : ''}">
+      <select id="record-kind" aria-label="篩選訂單">${options.map(([id,name]) => `<option value="${id}" ${id === filter.kind ? 'selected' : ''}>${name}</option>`).join('')}</select>
+    </div>
+    <div class="stack" id="record-list">${recordList(data, filter, owner, state, offline)}</div>
+  </section>`
 }
 
 export function queueList(rows) {

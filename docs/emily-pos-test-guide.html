@@ -621,7 +621,7 @@
                 </div>
                 <div class="col-block expected-block">
                   <h4>預期結果（看到這些就過關）</h4>
-                  <ul class="expected-list"><li>兩台平板都能直接打開，無憑證錯誤警告。</li><li>廚房平板只看得到出餐畫面與「售完」切換，<strong>看不到</strong>商品售價、現金金額、退款或關帳按鈕。</li></ul>
+                  <ul class="expected-list"><li>兩台平板都能直接打開，無憑證錯誤警告。</li><li>廚房有「出餐看板」和「售完管理」。從看板點「出餐記錄」可查金額，沒有退款或關帳按鈕。</li></ul>
                 </div>
               </div>
 
@@ -656,7 +656,7 @@
                 </div>
                 <div class="col-block expected-block">
                   <h4>預期結果（看到這些就過關）</h4>
-                  <ul class="expected-list"><li>畫面顯示菜單匯入成功，商品分類、大小碗規格、售價與醬料選項完整出現。</li><li>成功下載回執 JSON 檔，未定價或草稿商品不會出現在可點餐列表中。</li></ul>
+                  <ul class="expected-list"><li>畫面顯示菜單匯入成功，商品分類、大小碗規格、售價與醬料選項完整出現。</li><li>成功下載回執 JSON 檔，未定價或草稿商品不會出現在可點餐列表中。</li><li>店主可在「菜單 → 管理菜單」勾選多個規格，按「移除選取項目」，確認內容後輸入店主密碼。請到「已移除」勾選並恢復，再繼續測試。暫時缺貨請用「設為售完」。</li></ul>
                 </div>
               </div>
 
@@ -734,7 +734,7 @@
               <div class="case-body">
                 <div class="col-block">
                   <h4>操作步驟（Step by Step）</h4>
-                  <ol class="steps-list"><li>確認剛剛 TC-04 下單後，<strong>廚房平板不用手動重新整理</strong>，1～2 秒內自動跳出 001 號訂單（含醬料客製與備註）並響提示音。</li><li>在廚房平板依序點擊「<strong>接單</strong>」→「<strong>開始製作</strong>」→「<strong>完成</strong>」。</li><li>回到收銀平板，確認 001 號單自動變為「<strong>可交餐</strong>」狀態並收到通知。</li><li>在收銀平板點擊「<strong>交餐</strong>」，完成該筆訂單。</li></ol>
+                  <ol class="steps-list"><li>確認剛剛 TC-04 下單後，<strong>廚房平板不用手動重新整理</strong>，1～2 秒內自動跳出 001 號訂單（含醬料客製與備註）並響提示音。</li><li>在廚房平板依序點擊「<strong>接單</strong>」→「<strong>開始製作</strong>」→「<strong>完成</strong>」。</li><li>回到收銀平板，確認 001 號單自動變為「<strong>可交餐</strong>」狀態並收到通知。</li><li>在收銀平板點擊「<strong>確認交餐</strong>」，完成該筆訂單。</li><li>收銀從「出餐進度」、廚房從「出餐看板」，各自點「<strong>出餐記錄</strong>」。核對今天的 001 號單、完成時間、交餐時間與金額，再按「返回進行中」。</li><li>若要測試補做，收銀在「出餐記錄」找到剛才的訂單，按「<strong>補做</strong>」。依序號、規格與備註勾選要重做的餐點（可多選），選一個原因，再按「確認補做」。選「其他」時要填寫說明。</li><li>確認廚房只收到勾選的廚房餐點，原本的客製要求都有保留。完成後收銀再次按「確認交餐」。兩端到「出餐記錄」篩選「有補做」，核對補做內容和時間，金額應維持不變。</li></ol>
                 </div>
                 <div class="col-block expected-block">
                   <h4>預期結果（看到這些就過關）</h4>
@@ -769,7 +769,7 @@
               <div class="case-body">
                 <div class="col-block">
                   <h4>操作步驟（Step by Step）</h4>
-                  <ol class="steps-list"><li>故意將<strong>廚房平板</strong>關閉 Wi-Fi 或直接鎖定螢幕（模擬廚房平板沒電或斷線）。</li><li>在收銀平板再點一筆麵線並現金收款（如 002 號單）。</li><li>直接在收銀平板點選「<strong>代完成</strong>」→「<strong>交餐</strong>」。</li><li>稍後再將廚房平板恢復 Wi-Fi，確認廚房平板自動補拉最新狀態、顯示 002 號單已完成。</li></ol>
+                  <ol class="steps-list"><li>故意將<strong>廚房平板</strong>關閉 Wi-Fi 或直接鎖定螢幕（模擬廚房平板沒電或斷線）。</li><li>在收銀平板再點一筆麵線並現金收款（如 002 號單）。</li><li>直接在收銀平板點選「<strong>代完成全部</strong>」→「<strong>確認交餐</strong>」。</li><li>稍後再將廚房平板恢復 Wi-Fi，確認廚房平板自動補拉最新狀態、在「出餐記錄」查看 002 號單的代完成與交餐時間。</li></ol>
                 </div>
                 <div class="col-block expected-block">
                   <h4>預期結果（看到這些就過關）</h4>
@@ -1120,7 +1120,7 @@
               <div class="case-body">
                 <div class="col-block">
                   <h4>操作步驟（Step by Step）</h4>
-                  <ol class="steps-list"><li>在收銀平板點選「<strong>報表</strong>」分頁，檢視第 1、2、3 班的營業額、現金淨收、轉帳、退現與差額明細。</li><li>分別點選第 1 班（正常關帳）與第 3 班（例外關帳）的「<strong>匯出本班 ERP 關帳檔（ZIP）</strong>」，確認兩個 ZIP 都順利下載。</li><li>把下載的 ZIP 交給維護人員，丟進 ERP 測試副本驗證：正常關帳可自動入帳，例外關帳標記為 <code>exception</code> 並保留人工審核。</li></ol>
+                  <ol class="steps-list"><li>在收銀平板點選「<strong>報表</strong>」分頁，檢視第 1、2、3 班的營業額、現金淨收、轉帳、退現與差額明細。</li><li>兩台平板都打開「出餐記錄」，選擇開班當天，分別查看「全部班次」與各班，確認同一個取餐號碼能依班次區分。核對營業淨額與報表，現金淨收不含開班零用金。</li><li>回到收銀「報表」，分別點選第 1 班（正常關帳）與第 3 班（例外關帳）的「<strong>匯出本班 ERP 關帳檔（ZIP）</strong>」，確認兩個 ZIP 都順利下載。</li><li>把下載的 ZIP 交給維護人員，丟進 ERP 測試副本驗證：正常關帳可自動入帳，例外關帳標記為 <code>exception</code> 並保留人工審核。</li></ol>
                 </div>
                 <div class="col-block expected-block">
                   <h4>預期結果（看到這些就過關）</h4>

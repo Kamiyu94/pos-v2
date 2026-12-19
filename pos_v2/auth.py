@@ -18,6 +18,8 @@ class SensitiveAction(StrEnum):
     DIFFERENCE = "resolve_difference"
     EXCEPTION = "exception_close"
     ACCOUNT = "manage_account"
+    CLEAR_MENU = "clear_test_menu"
+    MENU_VISIBILITY = "menu_visibility"
     DEVICE = "disable_device"
     OFFLINE = "review_offline_payment"
 

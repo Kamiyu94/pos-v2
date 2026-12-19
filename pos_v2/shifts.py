@@ -75,11 +75,15 @@ def _ids(events, kind):
     return {e["entity_id"] for e in events if e["event_type"] == kind}
 
 
-def _coverage(db, device, pending):
+def require_synced(db, pending):
     if type(pending) is not int or pending < 0:
         raise DomainError("SYNC_UNKNOWN")
     if pending or db.execute("SELECT 1 FROM quarantined LIMIT 1").fetchone():
         raise DomainError("SYNC_PENDING")
+
+
+def _coverage(db, device, pending):
+    require_synced(db, pending)
     at = now()
     return {
         "captured_at": at,

@@ -21,10 +21,17 @@
 
 ```powershell
 python -B -m windows.release keygen 'D:\ReleaseKeys\pos-test.pem' 'D:\ReleaseKeys\pos-test.pub'
-python -B -m windows.release build 'D:\ReleaseKeys\pos-test.pem' 'D:\ReleaseOutput\pos-test-0.4.0.zip'
+python -B -m windows.release build 'D:\ReleaseKeys\pos-test.pem' 'D:\ReleaseOutput\pos-test-0.4.1.zip'
 ```
 
 發行私鑰與密碼留在發行端，另行安全保管。首次安裝傳送公鑰與已簽署 ZIP，透過可信管道核對公鑰檔的 SHA-256。往後從已審查、`pyproject.toml` 版號更高的來源執行 `build`，只交付該次 ZIP。公鑰為 32 位元組 Ed25519 公鑰的 64 字元十六進位文字，與 ERP 回條公鑰分開。遺失發行金鑰須由維護人員重新部署信任設定，不能接受未簽署檔案。
+
+### 已安裝 0.4.0 的門市更新至 0.4.1
+
+1. 先完成平板同步、待查單、交餐及關帳，停止兩台平板操作。按桌面「沛鼎測試 - 備份 POS」，確認備份完成，再按「沛鼎測試 - 安全關閉 POS」。
+2. 維護人員將本版維運工具解壓到另一個暫存目錄。保留原安裝目錄下的 `windows/runtime.py` 備份到安裝目錄外，只替換這一個檔案。請勿覆蓋設定、憑證、帳本或版本目錄。一般簽署 ZIP 只更新應用程式，無法替換 Windows 維運工具。
+3. 按「沛鼎測試 - 啟動 POS」確認原版可啟動。若有問題，先安全關閉並還原剛才備份的 `runtime.py`。若正常，按「沛鼎測試 - 更新 POS」，選取未解壓的 `pos-test-0.4.1.zip` 原檔。請勿重跑 setup。
+4. 成功後兩台平板按「重新載入」。確認登入畫面有密碼眼睛按鈕、可查「出餐記錄」。保留舊帳本與備份，勿清除 Chrome 資料。
 
 ### 2. 準備隔離 Windows 主機
 
@@ -39,7 +46,7 @@ py -3.14 -m venv .venv
 $python = [System.IO.Path]::GetFullPath((Join-Path $PWD.Path '.venv\Scripts\python.exe'))
 & $python -m pip install -r .\windows\requirements.txt
 & $python -I -B -c "import tkinter, sqlite3, win32api, win32job, uvicorn, cryptography"
-& $python -I -B .\windows\manage.py setup 192.168.50.10 'D:\Transfer\pos-test-0.4.0.zip' 'D:\Transfer\pos-test.pub'
+& $python -I -B .\windows\manage.py setup 192.168.50.10 'D:\Transfer\pos-test-0.4.1.zip' 'D:\Transfer\pos-test.pub'
 .\windows\Desktop.ps1
 ```
 

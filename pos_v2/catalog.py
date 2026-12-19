@@ -233,7 +233,11 @@ def apply_menu(path, token, raw: bytes):
     return receipt
 
 
-def catalog(db):
+def hidden_skus(db):
+    return {row[0] for row in db.execute("SELECT sku_id FROM hidden_skus")}
+
+
+def catalog(db, *, include_hidden=False):
     """Latest effective version per product, retaining the previous one until cutover."""
     instant = datetime.now(UTC)
     pending = None
@@ -253,7 +257,39 @@ def catalog(db):
             pending.difference_update(p["id"] for p in active)
         if not pending:
             break
+    if not include_hidden:
+        for sku in hidden_skus(db):
+            items.pop(sku, None)
     return items
+
+
+def change_visibility(db, actor_id, menu, sku_ids, hidden):
+    """Validate the whole selection before recording a single auditable batch."""
+    removed = hidden_skus(db)
+    if len(set(sku_ids)) != len(sku_ids):
+        raise DomainError("INVALID_INPUT")
+    items = []
+    for sku in sku_ids:
+        item = menu.get(sku)
+        if not item or not item["sellable"] or (sku in removed) == hidden:
+            raise DomainError("MENU_SELECTION_STALE")
+        items.append(
+            {
+                key: item[key]
+                for key in ("sku_id", "catalog_version_id", "product_name", "name", "price_minor")
+            }
+        )
+    batch = db.execute("SELECT batch_id FROM menu_imports ORDER BY version DESC LIMIT 1").fetchone()
+    change = db.execute(
+        "INSERT INTO menu_changes(actor_id, changed_at, batch_id, hidden, items) VALUES (?,?,?,?,?)",
+        (actor_id, now(), batch[0], hidden, canonical(items).decode()),
+    )
+    if hidden:
+        db.executemany(
+            "INSERT INTO hidden_skus VALUES (?,?)", [(s, change.lastrowid) for s in sku_ids]
+        )
+    else:
+        db.executemany("DELETE FROM hidden_skus WHERE sku_id=?", [(s,) for s in sku_ids])
 
 
 def historical_item(db, sku, version):

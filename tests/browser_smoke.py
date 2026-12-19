@@ -88,6 +88,7 @@ def enter_password(page, value, *, leave_visible=False):
     field = page.locator('input[name="password"]')
     field.wait_for()
     assert field.get_attribute("type") == "password"
+    assert field.get_attribute("maxlength") == "256"
     assert field.evaluate("el => !el.value")
     field.fill(value)
     show = button(page, "顯示密碼")
@@ -104,6 +105,80 @@ def enter_password(page, value, *, leave_visible=False):
         hide.tap()
         assert show.get_attribute("aria-pressed") == "false"
         assert field.get_attribute("type") == "password"
+
+
+def remake_scenario(c, k, folder):
+    button(k, "返回進行中").click()
+    button(c, "點餐").click()
+    c.locator(".product").first.click()
+    button(c, "客製").click()
+    c.locator("#fields select").select_option("none")
+    c.locator("[name=note]").fill("外帶")
+    button(c, "儲存").click()
+    c.locator(".product").first.click()
+    c.locator(".product").nth(1).click()
+    c.get_by_text("本次點餐 · 3 份", exact=True).wait_for()
+    button(c, "收款").click()
+    button(c, "確認收款").click()
+    button(k, "接單").click()
+    button(k, "開始製作").click()
+    button(k, "全部完成").click()
+    button(c, "可交餐 1").click()
+    button(c, "確認交餐").click()
+    button(c, "出餐記錄").click()
+    assert "營業淨額 $345" in c.locator(".record-summary").inner_text()
+    button(c, "補做").tap()
+    assert not c.locator(".remake-options input:checked").count()
+    button(c, "返回").tap()
+    button(c, "補做").tap()
+    c.get_by_text("漏做", exact=True).tap()
+    button(c, "確認補做").tap()
+    c.get_by_text("請勾選要補做的餐點", exact=True).wait_for()
+    items = c.locator("input[name=items]")
+    assert items.count() == 3
+    items.nth(0).check()
+    items.nth(2).check()
+    c.get_by_text("其他", exact=True).tap()
+    assert c.locator("input[name=detail]").evaluate("el => el.required && !el.checkValidity()")
+    button(c, "返回").click()
+    button(c, "補做").tap()
+    assert not c.locator(".remake-options input:checked").count()
+    items.nth(0).check()
+    items.nth(2).check()
+    c.get_by_text("製作錯誤", exact=True).tap()
+    c.locator("input[name=detail]").fill("誤加辣醬，請照原單重做")
+    c.locator("dialog h2").click()
+    c.screenshot(path=folder / "remake-selection.png")
+    button(c, "確認補做").tap()
+    button(k, "接單").wait_for()
+    assert k.locator(".ticket .line").count() == 2
+    assert "辣醬不加 · 外帶" in k.locator(".ticket").inner_text()
+    assert "製作錯誤 · 誤加辣醬" in k.locator(".ticket").inner_text()
+    assert k.locator(".remake-tag").count() == 2
+    assert "2. 大腸麵線" not in k.locator(".ticket").inner_text()
+    k.screenshot(path=folder / "remake-kitchen.png", full_page=True)
+    button(k, "接單").tap()
+    button(k, "開始製作").tap()
+    button(k, "完成").tap()
+    k.locator('.ticket [data-action="finish"]').nth(1).wait_for(state="hidden")
+    assert not button(c, "確認交餐").count()
+    button(k, "全部完成").tap()
+    button(c, "確認交餐").tap()
+    button(c, "確認交餐").wait_for(state="hidden")
+    button(k, "出餐記錄").tap()
+    for page in (c, k):
+        page.locator("#record-kind").select_option("remake")
+        page.locator(".remake-entry").filter(has_text="補做完成").wait_for()
+        assert page.locator(".record").count() == 1
+        entry = page.locator(".remake-entry").inner_text()
+        assert "1. 大腸麵線" in entry and "3. 大腸麵線" in entry and "2. 大腸麵線" not in entry
+        assert "製作錯誤 · 誤加辣醬" in entry and "辣醬不加 · 外帶" in entry
+        assert "營業淨額 $345" in page.locator(".record-summary").inner_text()
+    k.locator("#notice").wait_for(state="hidden")
+    k.screenshot(path=folder / "remake-history.png", full_page=True)
+    print(
+        "PASS selective remake, original customization, kitchen routing, both histories and totals"
+    )
 
 
 def scenario(browser, url, folder):
@@ -128,6 +203,43 @@ def scenario(browser, url, folder):
         page.get_by_text("即時連線", exact=False).wait_for()
         return page
 
+    def manage_menu():
+        button(k, "售完管理").tap()
+        small = k.get_by_text("大腸麵線 · 小碗", exact=True)
+        small.wait_for()
+        assert not button(k, "管理菜單").count()
+        button(c, "管理菜單").tap()
+        button(c, "全選").tap()
+        assert c.locator(".menu-option input:checked").count() == 6
+        button(c, "取消選取").tap()
+        assert button(c, "移除選取項目").is_disabled()
+        for label in ("大腸麵線 · 小碗", "燙青菜 · 一份"):
+            c.get_by_text(label, exact=True).tap()
+        c.get_by_text("已選取 2 項").wait_for()
+        c.locator("#notice").wait_for(state="hidden")
+        c.screenshot(path=folder / "menu-selection.png")
+        button(c, "移除選取項目").tap()
+        assert c.locator(".menu-review p").count() == 2
+        c.screenshot(path=folder / "menu-confirm.png")
+        button(c, "返回").tap()
+        button(c, "移除選取項目").tap()
+        enter_password(c, "incorrect")
+        button(c, "確認移除").tap()
+        c.get_by_text("店主密碼不正確").wait_for()
+        enter_password(c, "test-owner-password", leave_visible=True)
+        button(c, "確認移除").tap()
+        small.wait_for(state="hidden")
+        k.get_by_text("大腸麵線 · 大碗", exact=True).wait_for()
+        button(c, "已移除（2）").tap()
+        button(c, "全選").tap()
+        button(c, "恢復選取項目").tap()
+        enter_password(c, "test-owner-password")
+        button(c, "確認恢復").tap()
+        small.wait_for()
+        button(c, "完成").tap()
+        button(k, "出餐看板").tap()
+        print("PASS touch selection, bulk hide/restore, kitchen sync, password and cancel")
+
     c = login("owner")
     k = login("worker")
     try:
@@ -138,6 +250,7 @@ def scenario(browser, url, folder):
         )
         with c.expect_download():
             button(c, "套用菜單").click()
+        manage_menu()
         button(c, "點餐").click()
         button(c, "輸入開班現金").click()
         c.locator('[name="100"]').fill("1")
@@ -184,11 +297,27 @@ def scenario(browser, url, folder):
         button(c, "確認相符").click()
         k.context.set_offline(False)
         # No navigation or reload: SSE reconnect or fallback polling must catch up.
-        button(k, "查看已結束").click()
+        button(k, "出餐記錄").click()
         k.get_by_text("#002", exact=True).wait_for()
-        button(c, "查看已結束").click()
+        button(c, "出餐記錄").click()
         c.get_by_text("#002", exact=True).wait_for()
-        assert c.locator(".ticket").count() == 2
+        for page in (c, k):
+            assert page.locator(".record").count() == 2
+            assert "營業淨額 $130" in page.locator(".record-summary").inner_text()
+            assert "代完成" in page.locator(".record").first.inner_text()
+            assert ("01234" in page.locator("#record-list").inner_text()) == (page is c)
+            page.locator("#record-query").fill("外帶")
+            assert page.locator(".record").count() == 1
+            page.locator("#record-query").fill("")
+        assert not k.locator(".record button").count()
+        k.context.set_offline(True)
+        k.get_by_text("目前離線，顯示上次查詢結果", exact=False).wait_for()
+        k.context.set_offline(False)
+        k.get_by_text("目前離線，顯示上次查詢結果", exact=False).wait_for(state="hidden")
+        assert c.locator(".record [data-action=refund]").count() == 2
+        button(c, "返回進行中").click()
+        button(c, "出餐記錄").click()
+        c.locator(".record-summary").wait_for()
         button(c, "關帳").click()
         button(c, "開始盤點").click()
         button(c, "確認送出").click()
@@ -199,6 +328,11 @@ def scenario(browser, url, folder):
         button(c, "正常關帳").click()
         button(c, "確認關帳").click()
         button(c, "輸入開班現金").wait_for()
+        button(c, "出餐進度").click()
+        button(c, "出餐記錄").click()
+        c.locator(".record-summary").wait_for()
+        assert not c.locator(".record button").count()
+        button(c, "返回進行中").click()
         # Automatic retry after a request never reaches the host, followed by a cash refund.
         button(c, "輸入開班現金").click()
         button(c, "確認送出").click()
@@ -211,16 +345,41 @@ def scenario(browser, url, folder):
             timeout=15000,
         )
         button(c, "出餐進度").click()
+        button(c, "出餐記錄").click()
         button(c, "取消／退款").click()
         c.locator("#form input[type=checkbox]").check()
         button(c, "退款試算").click()
         c.locator("[name=reason]").fill("測試取消")
         enter_password(c, "test-owner-password")
         button(c, "店主核准").click()
+        for page in (c, k):
+            page.locator(".record-summary").filter(has_text="待退現 $65").wait_for()
+            assert "現金淨收 $130" in page.locator(".record-summary").inner_text()
         button(c, "確認退現 $65").click()
         button(c, "已交付現金").click()
-        button(c, "查看已結束").click()
-        c.get_by_text("已取消", exact=True).first.wait_for()
+        for page in (c, k):
+            page.get_by_text("已取消", exact=True).first.wait_for()
+            assert page.locator(".record").count() == 3
+            page.locator(".record-summary").filter(has_text="已退現 $65").wait_for()
+            assert "現金淨收 $65" in page.locator(".record-summary").inner_text()
+            assert "營業淨額 $130" in page.locator(".record-summary").inner_text()
+        c.locator("dialog").wait_for(state="hidden")
+        k.locator("#notice").wait_for(state="hidden")
+        c.screenshot(path=folder / "records.png", full_page=True)
+        k.screenshot(path=folder / "kitchen-records.png", full_page=True)
+        c.locator("#record-shift").select_option(index=1)
+        assert c.locator(".record").count() == 2
+        assert not c.locator(".record button").count()
+        c.locator("#record-shift").select_option(index=2)
+        assert "營業淨額 $0" in c.locator(".record-summary").inner_text()
+        c.locator("#record-kind").select_option("handed")
+        c.get_by_text("沒有符合條件的訂單", exact=True).wait_for()
+        c.locator("#record-day").fill("2000-01-01")
+        c.get_by_text("所選日期或班次沒有訂單").wait_for()
+        button(c, "今天").click()
+        c.locator(".record").nth(2).wait_for()
+        print("PASS records by day, shift, search, refunds, roles and live updates")
+        remake_scenario(c, k, folder)
         assert not errors, errors
         print(
             "PASS: two HTTPS sessions, cashier, kitchen, SSE, offline fallback, bank, recount and close"

@@ -12,6 +12,14 @@ from .shifts import Shift
 
 def prepare(db):
     # Additive tables also work with an existing Phase 2 TEST ledger.
+    db.execute("""CREATE TABLE IF NOT EXISTS cleared_menu_imports (
+        reset_revision INTEGER NOT NULL, cleared_at TEXT NOT NULL,
+        cleared_by TEXT NOT NULL REFERENCES users(id),
+        version INTEGER NOT NULL, batch_id TEXT NOT NULL,
+        document TEXT NOT NULL CHECK(json_valid(document)),
+        receipt TEXT NOT NULL CHECK(json_valid(receipt)),
+        PRIMARY KEY(reset_revision, version)
+    ) STRICT""")
     db.execute("""CREATE TABLE IF NOT EXISTS closing_exports (
         shift_id TEXT PRIMARY KEY REFERENCES shifts(id), batch_id TEXT NOT NULL UNIQUE,
         checksum TEXT NOT NULL, content BLOB NOT NULL, downloaded_at TEXT NOT NULL

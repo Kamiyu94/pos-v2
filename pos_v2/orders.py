@@ -76,6 +76,7 @@ def project(events):
                 "delivered": 0,
                 "refund": None,
                 "remedy": None,
+                "remake_items": set(),
             }
         if oid not in orders:
             continue
@@ -90,6 +91,7 @@ def project(events):
             row["items"][p["item_id"]] = "started" if kind == "item_started" else "completed"
         elif kind == "order_handed_over":
             row["handed"] = True
+            row["remake_items"].clear()
         elif kind == "refund_approved":
             row["cancelled"].update(p["item_ids"])
             row["refund"] = p
@@ -99,13 +101,17 @@ def project(events):
         elif kind == "remedy_created":
             row["handed"] = False  # A replacement requires its own physical handover.
             row["remedy"] = p
+            # Keep the ticket scoped to this batch until its physical handover.
+            row["remake_items"] = set(p["item_ids"])
             for key in p["item_ids"]:
                 row["items"][key] = "queued"
         elif kind == "remedy_completed":
             row["remedy"] = None
     for row in orders.values():
         active = set(row["items"]) - row["cancelled"]
-        states = {row["items"][k] for k in active}
+        # Completed, unselected lines must not make a new remake look started.
+        preparing = row["remake_items"] & active or active
+        states = {row["items"][k] for k in preparing}
         if not active:
             status = "cancelled"
         elif row["handed"] and not row["remedy"]:
@@ -285,7 +291,7 @@ class OrderActions:
 
         return self._run(command_id, "handover", [order_id, revision], run)
 
-    def remake(self, command_id, order_id, revision, reason):
+    def remake(self, command_id, order_id, revision, item_ids, reason):
         def run(db, history, emit, actor, date):
             row = _get(history, order_id, revision)
             if (
@@ -295,19 +301,27 @@ class OrderActions:
                 or not reason.strip()
             ):
                 raise DomainError("ORDER_UNAVAILABLE")
+            selected = set(item_ids)
+            if (
+                not selected
+                or len(selected) != len(item_ids)
+                or selected - set(row["items"])
+                or selected & row["cancelled"]
+            ):
+                raise DomainError("REMAKE_ITEMS_INVALID")
             emit(
                 "remedy_created",
                 {
                     "order_id": order_id,
                     "remedy_id": uid(),
                     "kind": "remake",
-                    "item_ids": [k for k in row["items"] if k not in row["cancelled"]],
+                    "item_ids": [k for k in row["items"] if k in selected],
                     "reason": reason,
                 },
                 entity=order_id,
             )
 
-        return self._run(command_id, "remake", [order_id, revision, reason], run)
+        return self._run(command_id, "remake", [order_id, revision, item_ids, reason], run)
 
     def availability(self, command_id, sku_id, unavailable):
         from .catalog import catalog

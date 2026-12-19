@@ -31,6 +31,19 @@ def _connect(path: Path):
     return db
 
 
+def prepare_menu_visibility(db):
+    # Additive for existing TEST ledgers. ERP documents and sale events stay unchanged.
+    db.execute("""CREATE TABLE IF NOT EXISTS menu_changes (
+        seq INTEGER PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES users(id),
+        changed_at TEXT NOT NULL, batch_id TEXT NOT NULL,
+        hidden INTEGER NOT NULL CHECK(hidden IN (0,1)),
+        items TEXT NOT NULL CHECK(json_valid(items))
+    ) STRICT""")
+    db.execute("""CREATE TABLE IF NOT EXISTS hidden_skus (
+        sku_id TEXT PRIMARY KEY, change_seq INTEGER NOT NULL REFERENCES menu_changes(seq)
+    ) STRICT""")
+
+
 def initialize(path: Path, store_id: str, owner_password: str, worker_password: str):
     from .auth import hash_password
 
@@ -51,6 +64,7 @@ def initialize(path: Path, store_id: str, owner_password: str, worker_password: 
             raise DomainError("WAL_REQUIRED")
         ddl = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
         db.executescript("BEGIN IMMEDIATE;\n" + ddl)
+        prepare_menu_visibility(db)
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.execute(f"PRAGMA user_version={VERSION}")
         db.execute("INSERT INTO store VALUES (1,?,?,'test')", (store_id, uid()))
