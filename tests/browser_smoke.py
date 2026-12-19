@@ -16,26 +16,31 @@ from pos_v2.db import initialize, now, uid
 
 
 def menu():
-    category = uid()
+    categories = {name: uid() for name in ("麵線", "羹湯", "小菜", "飲品", "限定 <新品>", "未上架")}
     sauce = {"id": uid(), "name": "辣醬", "unit": "酌量"}
     data = {
         "components": [dict(sauce, kind="sauce", active=True)],
-        "categories": [{"id": category, "name": "測試", "active": True}],
+        "categories": [
+            {"id": key, "name": name, "active": True} for name, key in categories.items()
+        ],
         "products": [],
     }
-    for name, size, price in [
-        ("大腸麵線", "小碗", "65"),
-        ("大腸麵線", "大碗", "85"),
-        ("蚵仔麵線", "小碗", "75"),
-        ("綜合麵線", "大碗", "95"),
-        ("清麵線", "小碗", "45"),
-        ("燙青菜", "一份", "40"),
+    for category, name, size, price in [
+        ("麵線", "大腸麵線", "小碗", "65"),
+        ("麵線", "大腸麵線", "大碗", "85"),
+        ("麵線", "蚵仔麵線", "小碗", "75"),
+        ("麵線", "綜合麵線", "大碗", "95"),
+        ("麵線", "清麵線", "小碗", "45"),
+        ("小菜", "燙青菜", "一份", "40"),
+        ("飲品", "紅茶", "單杯", "20"),
+        ("羹湯", "肉羹湯", "小碗", "55"),
+        ("限定 <新品>", "限定紅茶", "單杯", "25"),
     ]:
         sku = uid()
         data["products"].append(
             {
                 "name": name,
-                "category_id": category,
+                "category_id": categories[category],
                 "id": sku,
                 "status": "published",
                 "effective_at": now(),
@@ -61,11 +66,12 @@ def menu():
                                 allow_extra=True,
                             )
                         ],
-                        "route": "kitchen",
+                        "route": "cashier_drink" if category == "飲品" else "kitchen",
                     }
                 ],
             }
         )
+    data["products"][0]["variants"].extend(data["products"].pop(1)["variants"])
     return canonical(
         {
             "format": "peiding-menu.v1",
@@ -203,18 +209,81 @@ def scenario(browser, url, folder):
         page.get_by_text("即時連線", exact=False).wait_for()
         return page
 
+    def headings(page):
+        return page.locator(".menu-group summary span")
+
+    def toggle(page, name):
+        page.locator(".menu-group summary").get_by_text(name, exact=True).tap()
+
+    labels = ["麵線", "羹湯", "小菜", "飲品", "限定 <新品>"]
+
+    def check_all_open(page):
+        headings(page).first.wait_for()
+        assert headings(page).all_text_contents() == labels
+        assert page.locator(".menu-group[open]").count() == len(labels)
+
+    def check_categories():
+        check_all_open(c)
+        assert c.locator(".dish:visible").count() == 8
+        assert c.locator(".dish").first.locator(".product").count() == 2
+        assert c.locator(".product:visible").count() == 9
+        assert button(c, "肉羹湯 小碗 $55").is_visible()
+        assert button(c, "限定紅茶 單杯 $25").is_visible()
+        for name in labels[1:]:
+            toggle(c, name)
+        assert c.locator(".product:visible").count() == 5
+        button(c, "大腸麵線 小碗 $65").tap()
+        c.get_by_text("本次點餐 · 1 份", exact=True).wait_for()
+        toggle(c, "麵線")
+        assert c.locator(".product:visible").count() == 0
+        toggle(c, "飲品")
+        assert c.locator(".product:visible").count() == 1
+        button(c, "紅茶 單杯 $20").tap()
+        c.get_by_text("本次點餐 · 2 份", exact=True).wait_for()
+        assert button(c, "紅茶 單杯 $20").is_visible()
+        c.context.set_offline(True)
+        c.locator("#sync").get_by_text("僅收現金", exact=False).wait_for()
+        assert button(c, "紅茶 單杯 $20").is_visible()
+        toggle(c, "飲品")
+        toggle(c, "小菜")
+        assert c.locator(".product:visible").count() == 1
+        button(c, "燙青菜 一份 $40").tap()
+        c.get_by_text("本次點餐 · 3 份", exact=True).wait_for()
+        assert c.locator(".cart .price").inner_text() == "$125"
+        c.context.set_offline(False)
+        c.locator("#sync").wait_for(state="hidden")
+        assert button(c, "燙青菜 一份 $40").is_visible()
+        assert c.locator(".menu-group[open]").count() == 1
+        button(c, "菜單").tap()
+        check_all_open(c)
+        button(c, "點餐").tap()
+        check_all_open(c)
+        assert c.locator(".cart .price").inner_text() == "$125"
+        button(c, "清空").tap()
+        c.locator("#yes").click()
+        c.get_by_text("本次點餐 · 0 份", exact=True).wait_for()
+        print("PASS all categories open on entry, independent folds, offline cart and re-entry")
+
     def manage_menu():
         button(k, "售完管理").tap()
         small = k.get_by_text("大腸麵線 · 小碗", exact=True)
+        check_all_open(k)
         small.wait_for()
         assert not button(k, "管理菜單").count()
+        check_all_open(c)
+        toggle(c, "麵線")
         button(c, "管理菜單").tap()
+        check_all_open(c)
+        toggle(c, "羹湯")
         button(c, "全選").tap()
-        assert c.locator(".menu-option input:checked").count() == 6
+        assert c.locator(".menu-option input:checked").count() == 9
         button(c, "取消選取").tap()
         assert button(c, "移除選取項目").is_disabled()
-        for label in ("大腸麵線 · 小碗", "燙青菜 · 一份"):
+        for category, label in [("麵線", "大腸麵線 · 小碗"), ("小菜", "燙青菜 · 一份")]:
             c.get_by_text(label, exact=True).tap()
+            toggle(c, category)
+        toggle(c, "麵線")
+        assert c.locator(".menu-option input:checked").count() == 2
         c.get_by_text("已選取 2 項").wait_for()
         c.locator("#notice").wait_for(state="hidden")
         c.screenshot(path=folder / "menu-selection.png")
@@ -231,12 +300,14 @@ def scenario(browser, url, folder):
         small.wait_for(state="hidden")
         k.get_by_text("大腸麵線 · 大碗", exact=True).wait_for()
         button(c, "已移除（2）").tap()
+        assert c.locator(".menu-group[open]").count() == 2
         button(c, "全選").tap()
         button(c, "恢復選取項目").tap()
         enter_password(c, "test-owner-password")
         button(c, "確認恢復").tap()
         small.wait_for()
         button(c, "完成").tap()
+        check_all_open(c)
         button(k, "出餐看板").tap()
         print("PASS touch selection, bulk hide/restore, kitchen sync, password and cancel")
 
@@ -255,6 +326,7 @@ def scenario(browser, url, folder):
         button(c, "輸入開班現金").click()
         c.locator('[name="100"]').fill("1")
         button(c, "確認送出").click()
+        check_categories()
         c.locator(".product").first.click()
         button(c, "客製").click()
         c.locator("#fields select").select_option("none")

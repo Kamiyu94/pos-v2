@@ -68,14 +68,58 @@ export function login() {
     <p class="error" role="alert"></p><button type="submit" class="primary">登入</button></form>`
 }
 
-export function register(s, cart) {
-  const products = s.menu
-    .map(
-      (m) => `<button data-action="add" data-id="${m.sku_id}" class="product" ${m.sold_out || m.price_minor % 100 ? 'disabled' : ''}>
-    <b>${esc(m.name)}</b><span class="tag">${esc(m.size)}</span>
-    <span class="row"><strong>${m.sold_out ? '已售完' : m.price_minor % 100 ? '請確認售價' : money(m.price_minor)}</strong><em>＋</em></span></button>`,
-    )
-    .join('')
+function groupedMenu(items, view, expanded, renderGroup) {
+  const groups = new Map()
+  for (const item of items) {
+    // An older offline snapshot can lack category metadata.
+    const id = item.category_id || 'legacy'
+    if (!groups.has(id))
+      groups.set(id, { id, name: item.category_name || '未分類', order: item.category_order ?? Infinity, items: [] })
+    groups.get(id).items.push(item)
+  }
+  return [...groups.values()].sort((a, b) => a.order - b.order).map((group) => {
+    const key = view + '-' + group.id
+    const sale = view === 'sale'
+    const open = expanded.get(key) ?? true
+    const count = sale ? new Set(group.items.map((m) => m.product_id || m.sku_id)).size : group.items.length
+    return `<details class="menu-group" data-category="${esc(key)}" ${open ? 'open' : ''}>
+      <summary><span>${esc(group.name)}</span><small>${count} ${sale ? '種商品' : '個規格'}</small></summary>
+      ${renderGroup(group.items)}
+    </details>`
+  }).join('')
+}
+
+function stockGroups(items, view, expanded, renderItem, fallback) {
+  return groupedMenu(items, view, expanded, (rows) =>
+    `<div class="board">${rows.map(renderItem).join('')}</div>`,
+  ) || empty(fallback)
+}
+
+function productGrid(items) {
+  const products = new Map()
+  for (const m of items) {
+    const key = m.product_id || m.sku_id
+    if (!products.has(key)) products.set(key, [])
+    products.get(key).push(m)
+  }
+  return `<div class="grid">${Array.from(products.values(), (variants) =>
+    `<div class="dish"><b>${esc(variants[0].name)}</b><div class="sizes">${variants.map((m) => {
+      const price = m.sold_out ? '已售完' : m.price_minor % 100 ? '請確認售價' : money(m.price_minor)
+      return `<button type="button" data-action="add" data-id="${m.sku_id}" class="product"
+        aria-label="${esc(m.name)} ${esc(m.size)} ${price}" ${m.sold_out || m.price_minor % 100 ? 'disabled' : ''}>
+        <span>${esc(m.size)}</span><strong>${price}</strong></button>`
+    }).join('')}</div></div>`,
+  ).join('')}</div>`
+}
+
+function saleMenu(s, expanded) {
+  if (!s.menu.length) return empty(s.removed_menu?.length
+    ? '目前沒有販售中的餐點。請到「管理菜單」恢復品項。'
+    : '沒有可販售的餐點，請到「菜單」匯入 ERP 菜單。')
+  return groupedMenu(s.menu, 'sale', expanded, productGrid)
+}
+
+export function register(s, cart, expanded) {
   const lines = cart
     .map(
       (
@@ -85,25 +129,20 @@ export function register(s, cart) {
     <small>${esc(v.detail)}</small><div class="actions">${btn('edit', '客製', '', i)}${btn('copy', '再一份', '', i)}${btn('remove', '移除', '', i)}</div></div>`,
     )
     .join('')
-  return `<div class="layout"><section class="stack"><div class="row"><h1>選擇餐點</h1><span class="muted">點一下加一份</span></div>
-    ${products ? `<div class="grid">${products}</div>` : empty(s.removed_menu?.length ? '目前沒有販售中的餐點。請到「管理菜單」恢復品項。' : '沒有可販售的餐點，請到「菜單」匯入 ERP 菜單。')}</section>
+  return `<div class="layout"><section class="stack sale-menu" aria-label="選擇餐點">
+    ${saleMenu(s, expanded)}</section>
     <aside class="panel cart"><div class="row"><h2>本次點餐 · ${cart.length} 份</h2>${cart.length ? btn('clear', '清空') : ''}</div>
     <div class="cartlist">${lines || empty('點選左側餐點開始')}</div>
     <div class="row">應收金額 <span class="price">${money(total(cart))}</span></div>
     ${btn('pay', '收款', 'primary', '', !cart.length)}</aside></div>`
 }
 
-export function config(s, owner) {
+export function config(s, owner, expanded) {
   return `<section class="stack"><div class="row"><h1>菜單與售完</h1>
     ${owner ? `<div class="actions">${s.menu_version ? btn('manage-menu', '管理菜單') : ''}${btn('import', '匯入 ERP 菜單', 'primary')}</div>` : ''}</div>
-    <div class="board">${
-      s.menu
-        .map(
-          (m) => `<div class="panel row"><b>${esc(m.name)} · ${esc(m.size)}</b>
-    ${btn('stock', m.sold_out ? '恢復供應' : '設為售完', m.sold_out ? 'accent' : '', m.sku_id, !s.shift_id || s.counted)}</div>`,
-        )
-        .join('') || empty(s.removed_menu?.length ? '請到「管理菜單 → 已移除」恢復品項。' : '尚未匯入商品')
-    }</div>
+    ${stockGroups(s.menu, 'stock', expanded, (m) => `<div class="panel row"><b>${esc(m.name)} · ${esc(m.size)}</b>
+      ${btn('stock', m.sold_out ? '恢復供應' : '設為售完', m.sold_out ? 'accent' : '', m.sku_id, !s.shift_id || s.counted)}</div>`,
+      s.removed_menu?.length ? '請到「管理菜單 → 已移除」恢復品項。' : '尚未匯入商品')}
     ${
       owner
         ? `<div class="row"><h2>付費加料</h2>${btn('addon', '＋ 新增加料')}</div>
@@ -119,7 +158,7 @@ export function config(s, owner) {
       </div></details>` : ''}</section>`
 }
 
-export function manageMenu(s, removed, selected) {
+export function manageMenu(s, removed, selected, expanded) {
   const items = removed ? s.removed_menu : s.menu
   return `<section class="stack menu-manager">
     <div class="row"><h1>管理菜單</h1>${btn('tab', '完成', '', 'menu')}</div>
@@ -131,10 +170,10 @@ export function manageMenu(s, removed, selected) {
       <div class="actions">${btn('select-menu', '全選', '', 'all', !items.length)}${btn('select-menu', '取消選取', '', '', !selected.size)}</div>
     </div>
     <p class="muted">${removed ? '恢復後使用 ERP 最新生效的售價，原本的售完標記會保留。' : '勾選要從點餐畫面移除的規格。暫時缺貨請回上一頁設定售完。'}</p>
-    <div class="board">${items.map((m) => `<label class="panel menu-option">
+    ${stockGroups(items, removed ? 'removed' : 'selling', expanded, (m) => `<label class="panel menu-option">
       <input type="checkbox" value="${m.sku_id}" ${selected.has(m.sku_id) ? 'checked' : ''}>
       <span>${esc(m.name)} · ${esc(m.size)}${m.sold_out ? '（售完）' : ''}</span><b>${money(m.price_minor)}</b>
-    </label>`).join('') || empty(removed ? '目前沒有已移除的品項' : '沒有販售中的餐點，可從「已移除」恢復。')}</div>
+    </label>`, removed ? '目前沒有已移除的品項' : '沒有販售中的餐點，可從「已移除」恢復。')}
     <div class="panel row menu-selection"><b aria-live="polite">已選取 ${selected.size} 項</b>
       ${btn('apply-menu', removed ? '恢復選取項目' : '移除選取項目', removed ? 'primary' : 'danger', '', !selected.size)}
     </div>

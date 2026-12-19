@@ -223,6 +223,62 @@ async def test_visibility_owner_atomic_and_audited(shop, database):
             assert OWNER not in str(tuple(row))
 
 
+async def test_erp_category_changes_across_imports(shop, erp):
+    from datetime import UTC, datetime, timedelta
+
+    service, admin = erp.service, erp.admin
+    original = erp.product["category_id"]
+    extra = {"id": uid(), "name": "季節限定", "active": True}
+
+    async def publish(categories):
+        service.save_menu_reference(
+            admin,
+            {
+                "type": "categories",
+                "categories": categories,
+                "revision": service.menu_reference(admin)["category_revision"],
+            },
+        )
+        receipt = await post(shop.c, "menu", **service.export_menu(admin))
+        service.menu_receipt(admin, {"receipt": receipt})
+
+    categories = [extra, *service.menu_reference(admin)["categories"]]
+    categories[1]["name"] = "招牌麵線"
+    # While the next price is scheduled, the category list still changes immediately.
+    service.save_menu(
+        admin, dict(erp.product, effective_at=(datetime.now(UTC) + timedelta(days=1)).isoformat())
+    )
+    await publish(categories)
+    for api in (shop.c, shop.k):
+        menu = (await state(api))["menu"]
+        assert len(menu) == 2
+        assert all(
+            (m["category_id"], m["category_name"], m["category_order"]) == (original, "招牌麵線", 1)
+            for m in menu
+        )
+    assert (await state(shop.c))["menu"][0]["catalog_version_id"] == erp.product["version_id"]
+
+    service.save_menu(
+        admin,
+        {
+            "name": "限定麵線",
+            "category_id": extra["id"],
+            "status": "published",
+            "sauce_policy": "allow_pending",
+            "no_ingredients": True,
+            "no_sauces": True,
+            "variants": [{"name": "單份", "price": "80", "status": "published"}],
+        },
+    )
+    categories[1]["active"] = False
+    await publish(categories)
+    for api in (shop.c, shop.k):
+        menu = (await state(api))["menu"]
+        assert [(m["category_id"], m["category_name"], m["category_order"]) for m in menu] == [
+            (extra["id"], "季節限定", 0)
+        ]
+
+
 async def test_visibility_follows_sku_across_import_and_restart(shop, database, erp):
     from copy import deepcopy
 

@@ -27,6 +27,7 @@ const $ = (selector) => document.querySelector(selector)
 const uuid = () => crypto.randomUUID()
 const selectedSkus = new Set()
 let menuMode = null
+const expandedCategories = new Map()
 const main = $('main'),
   modal = $('dialog'),
   form = $('#form')
@@ -150,6 +151,7 @@ function submission(f) {
   return data
 }
 function signedOut() {
+  expandedCategories.clear()
   history = false
   menuMode = null
   selectedSkus.clear()
@@ -235,8 +237,8 @@ function render() {
   if (owner && tab === 'sync') main.innerHTML = queueList(queued)
   else if (owner && tab === 'report') main.innerHTML = reports(reportRows)
   else if (tab === 'menu' && owner && menuMode && s.menu_token)
-    main.innerHTML = manageMenu(s, menuMode === 'removed', selectedSkus)
-  else if (tab === 'menu') main.innerHTML = config(s, owner)
+    main.innerHTML = manageMenu(s, menuMode === 'removed', selectedSkus, expandedCategories)
+  else if (tab === 'menu') main.innerHTML = config(s, owner, expandedCategories)
   else if (tab === 'board' && history) {
     const input = document.activeElement
     const selection = input?.id === 'record-query' && [input.selectionStart, input.selectionEnd]
@@ -249,7 +251,7 @@ function render() {
   } else if (!s.shift_id)
     main.innerHTML = `<section class="panel stack login"><h1>尚未開班</h1>${owner ? btn('open', '輸入開班現金', 'primary') : '請等候收銀台開班'}${tab === 'board' ? btn('history', '出餐記錄') : ''}${owner && s.last_closed_id ? btn('export', '匯出本班 ERP 關帳檔（ZIP）', '', s.last_closed_id) : ''}</section>`
   else if (tab === 'close' || (s.counted && tab === 'sale')) main.innerHTML = closing()
-  else if (tab === 'sale') main.innerHTML = register(s, cart)
+  else if (tab === 'sale') main.innerHTML = register(s, cart, expandedCategories)
   else main.innerHTML = board(s, owner)
 }
 async function local() {
@@ -298,7 +300,10 @@ async function take(next, disconnected = false) {
       queued = null
     }
   } else if (prior?.actor.username === 'owner') await queue.invalidate().catch(() => {})
-  if (prior?.shift_id !== next.shift_id) modal.close()
+  if (prior?.shift_id !== next.shift_id) {
+    expandedCategories.clear()
+    modal.close()
+  }
   if (prior && prior.cursor !== next.cursor) {
     const alerts = []
     for (const o of next.orders) {
@@ -793,6 +798,7 @@ async function click(action, id) {
     selectedSkus.clear()
     $('#notice').hidden = true
     if (id === 'report') reportRows = await api('reports')
+    expandedCategories.clear()
     tab = id
     history = false
     render()
@@ -851,6 +857,7 @@ async function click(action, id) {
     )
   if (action === 'import') return importMenu()
   if (action === 'manage-menu') {
+    expandedCategories.clear()
     menuMode = id === 'removed' ? 'removed' : 'selling'
     selectedSkus.clear()
     return render()
@@ -962,6 +969,11 @@ async function click(action, id) {
   render()
   if (action === 'add' || action === 'copy') $('.cartlist').scrollTop = 1e6
 }
+// Keep independent folds when a cart update or server notification redraws the view.
+main.addEventListener('toggle', (e) => {
+  const group = e.target
+  if (group.matches('details[data-category]')) expandedCategories.set(group.dataset.category, group.open)
+}, true)
 main.addEventListener('input', (e) => {
   if (history && e.target.id === 'record-query') {
     history.query = e.target.value

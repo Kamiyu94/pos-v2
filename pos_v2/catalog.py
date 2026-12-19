@@ -52,8 +52,11 @@ def _quantity(value):
     return format(n.normalize(), "f")
 
 
-def _variants(data):
+def _variants(data, *, current_categories=None):
     categories = _index(data["categories"])
+    if current_categories is None:
+        current_categories = categories
+    positions = {key: i for i, key in enumerate(current_categories)}
     components = _index(data["components"])
     products = _index(data["products"])
     for component in components.values():
@@ -67,9 +70,9 @@ def _variants(data):
     for product in products.values():
         _require(str(UUID(product["version_id"])) == product["version_id"])
         _timestamp(product["effective_at"])
-        category = categories.get(product["category_id"])
+        category = current_categories.get(product["category_id"])
         _require(product["status"] in statuses and product["variants"])
-        _require(product["category_id"] is None or category is not None)
+        _require(product["category_id"] is None or product["category_id"] in categories)
         _require(product["sauce_policy"] in ("pending", "allow_pending", "require_confirmed"))
         _require(type(product["revision"]) is int and product["revision"] > 0)
         _require(all(type(product[k]) is bool for k in ("no_ingredients", "no_sauces")))
@@ -140,6 +143,8 @@ def _variants(data):
                 "product_id": product["id"],
                 "product_name": product["name"],
                 "category_id": product["category_id"],
+                "category_name": category["name"] if category else "",
+                "category_order": positions.get(product["category_id"]),
                 "catalog_version_id": product["version_id"],
                 "price_minor": price,
                 "operating_quantities": facts,
@@ -246,13 +251,17 @@ def catalog(db, *, include_hidden=False):
         data = _read_document(row[0])[1]["data"]
         if pending is None:
             pending = {p["id"] for p in data["products"]}
+            # A scheduled product may still use an older price, but categories apply immediately.
+            current_categories = _index(data["categories"])
         active = [
             p
             for p in data["products"]
             if p["id"] in pending and _timestamp(p["effective_at"]) <= instant
         ]
         if active:
-            for item in _variants(dict(data, products=active)):
+            for item in _variants(
+                dict(data, products=active), current_categories=current_categories
+            ):
                 items[item["sku_id"]] = item
             pending.difference_update(p["id"] for p in active)
         if not pending:

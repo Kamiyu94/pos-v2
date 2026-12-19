@@ -203,6 +203,10 @@ def state(path, token):
                 continue
             item = {
                 "sku_id": sku,
+                "product_id": p["product_id"],
+                "category_id": p["category_id"],
+                "category_name": p["category_name"],
+                "category_order": p["category_order"],
                 "name": p["product_name"],
                 "size": p["name"],
                 "route": p["route"],
