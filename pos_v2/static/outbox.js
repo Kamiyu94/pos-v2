@@ -158,7 +158,7 @@ export async function restore() {
     !(Date.now() < s.expires_at * 1000)
   )
     return null
-  return { ...s, orders: [], cursor: 'offline' }
+  return { ...s, orders: [], lastSyncedCursor: s.cursor, cursor: 'offline' }
 }
 
 async function verifyDraft(s, version) {
@@ -180,11 +180,19 @@ export async function saveCart(s, cart, version) {
     return next
   })
 }
+export function checkAddons(options, lines) {
+  if (lines.some((line) => line.addons.some((x) => !options.some(
+    (a) => a.addon_id === x.addon_id && a.version_id === x.version_id,
+  ))))
+    throw new Error('加料已變更，請移除這份餐點後重新點選')
+}
+
 export async function enqueue(s, body, cart, version) {
   return lock(async () => {
     const active = await verifyDraft(s, version)
     if (cart.some((i) => !active.menu.some((m) => m.sku_id === i.line.sku_id)))
       throw new Error('草稿含已移除的餐點，請先移除該項或恢復販售。')
+    checkAddons(active.addons, body.lines)
     if (!version || !cart.length || body.shift_id !== s.shift_id) throw unavailable()
     const entry = {
       body,

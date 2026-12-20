@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from jsonschema import Draft202012Validator
 
 from pos_v2 import exporter
-from pos_v2.contracts import CONTRACTS, DomainError, parse_json
+from pos_v2.contracts import CONTRACTS, DomainError, event_digest, parse_json
 from pos_v2.db import connection, now, uid
 from pos_v2.exchange import FILES, MONEY_EFFECTS, validate_package, verify_receipt
 from pos_v2.ledger import append, contracts
@@ -22,11 +22,18 @@ def test_original_files(legacy):
     assert {p.name for p in CONTRACTS.iterdir() if p.is_file()} == {
         p.name for p in original.iterdir() if p.is_file()
     }
+    baseline = {
+        path: checksum
+        for checksum, path in (
+            line.split()
+            for line in (ROOT / "tests/legacy-bank-baseline.sha256").read_text().splitlines()
+        )
+    }
     for row in (ROOT / "tests/reference.sha256").read_text().splitlines():
         known, path = row.split()
         other = legacy.source / path.replace("pos_v2/", "peiding_pos/")
-        assert (ROOT / path).read_bytes() == other.read_bytes()
-        assert sha256(other.read_bytes()).hexdigest() == known
+        assert sha256((ROOT / path).read_bytes()).hexdigest() == known
+        assert sha256(other.read_bytes()).hexdigest() == baseline.get(path, known)
 
 
 def test_json_contracts():
@@ -61,8 +68,7 @@ def test_json_contracts():
 
 def check_layout(raw, legacy, monkeypatch):
     """Compare unzipped bytes with equal timestamp and batch, including manifest hashes."""
-    package = legacy.exchange.validate_package(raw)
-    assert package == validate_package(raw)
+    package = validate_package(raw)
     m, d, files = package["manifest"], package["data"], package["files"]
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         assert len(z.infolist()) == 8 and set(z.namelist()) == FILES
@@ -75,7 +81,21 @@ def check_layout(raw, legacy, monkeypatch):
         assert header == columns and rows[name] == len(lines)
         assert all(len(line) == len(columns) for line in lines)
     events = d["events"]
-    assert parse_json(files["reconciliation.json"]) == {
+    report = parse_json(files["reconciliation.json"])
+    expected_closings = [
+        {
+            "closing_id": c["closing_id"],
+            "cash_difference_minor": c["difference_minor"],
+            "cash_difference_reason": next(
+                (v["reason"] for v in c["exceptions"] if v["kind"] == "cash_difference"), None
+            ),
+            "bank_reconciliation": c["bank_reconciliation"],
+        }
+        for c in d["closing_snapshots"]
+        if "bank_reconciliation" in c
+    ]
+    assert report.pop("closings", []) == expected_closings
+    assert report == {
         "money_unit": "TWD minor (100 = 1 yuan)",
         "event_count": len(events),
         "effects": {k: sum(e["effects"][k] for e in events) for k in MONEY_EFFECTS},
@@ -86,24 +106,80 @@ def check_layout(raw, legacy, monkeypatch):
         "environment": "test",
     }
     monkeypatch.setattr(legacy.exporter, "now", lambda: m["created_at"])
+    # Produce a real pre-extension archive for the same sales using the frozen exporter.
+    original = deepcopy(d)
+    original["events"] = [e for e in original["events"] if e["event_type"] != "bank_reconciled"]
+    for seq, e in enumerate(original["events"], m["sequence_from_exclusive"] + 1):
+        e["event_seq"] = seq
+        e["payload"].pop("bank_reconciliation", None)
+        e["body_sha256"] = event_digest(e)
+    for c in original["closing_snapshots"]:
+        c.pop("bank_reconciliation", None)
     other = legacy.exporter.build_package(
         store,
         m["exported_by_id"],
-        events,
+        original["events"],
         d["order_snapshots"],
         start=m["sequence_from_exclusive"],
-        end=m["sequence_to_inclusive"],
+        end=m["sequence_from_exclusive"] + len(original["events"]),
         package_type=m["package_type"],
         batch=m["export_batch_id"],
         coverage=m["coverage"],
         campaigns=d["campaign_snapshots"],
-        closings=d["closing_snapshots"],
+        closings=original["closing_snapshots"],
     )
-    assert legacy.exchange.validate_package(other)["files"] == files
+    old = legacy.exchange.validate_package(other)
+    assert old == validate_package(other)
+    assert old["data"] == original
+    legacy.last_package = (other, old)
+    expected = dict(old["files"])
+    expected["README.txt"] += (
+        "補做僅記錄於事件與出餐記錄，remedy_completed 不會自動扣 ERP 庫存，請於盤點時人工核對耗用。\n"
+        "含付費加料的訂單請在 ERP 人工核對耗用。\n"
+        "data.json 的 order_snapshots[].items[] 保留下單原始快照供 ERP 防竄改核對，"
+        "preparation_state 不隨製作進度更新。實際完成與出餐狀態請看 events 與 handover_state。\n"
+    ).encode()
+    for name in ("README.txt", "orders.csv", "order_items.csv", "payments_refunds.csv"):
+        assert expected[name] == files[name]
+
+    def cash_rows(parts):
+        return list(csv.reader(io.StringIO(parts["cash_and_closings.csv"].decode("utf-8-sig"))))
+
+    base, extended = cash_rows(expected), cash_rows(files)
+    assert extended[0][:-6] == base[0]
+    for left, right in zip(base[1:], extended[1:], strict=True):
+        # One new bank-check event shifts the final sequence number.
+        if left[1] == "closing_recorded":
+            left[3] = str(int(left[3]) + len(events) - len(original["events"]))
+        assert left == right[:-6]
+    assert {
+        k: v for k, v in m.items() if k not in ("files", "sequence_to_inclusive", "closure_refs")
+    } == {
+        k: v
+        for k, v in old["manifest"].items()
+        if k not in ("files", "sequence_to_inclusive", "closure_refs")
+    }
+    assert m["sequence_to_inclusive"] == m["sequence_from_exclusive"] + len(events)
+    assert [r["cutoff_sequence"] for r in m["closure_refs"]] == [
+        e["event_seq"] for e in events if e["event_type"] == "closing_recorded"
+    ]
+    assert all(
+        entry["rows"] == 1
+        for entry in m["files"]
+        if entry["path"] in ("README.txt", "reconciliation.json")
+    )
     return package
 
 
 def check_adapter(raw, package, adapter, tmp_path, legacy):
+    if adapter is legacy.adapter and any(
+        "bank_reconciliation" in c for c in package["data"]["closing_snapshots"]
+    ):
+        old_raw, old = legacy.last_package
+        old_preview = check_adapter(old_raw, old, adapter, tmp_path / "old", legacy)
+        new_preview = check_adapter(raw, package, ERPAdapter, tmp_path / "extended", legacy)
+        assert old_preview["totals"] == new_preview["totals"]
+        return new_preview
     m = package["manifest"]
     store = {
         "id": m["store_id"],

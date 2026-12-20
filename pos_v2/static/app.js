@@ -6,6 +6,10 @@ import {
   esc,
   btn,
   money,
+  sauceLabels,
+  difference,
+  bankDifference,
+  bankSummary,
   empty,
   login,
   register,
@@ -77,16 +81,20 @@ const messages = {
   ORDER_ALREADY_PAID: '本單已收款，請查看出餐進度',
   ORDER_NOT_READY: '還有餐點未完成',
   REFUND_PENDING: '請先到出餐進度確認退款已交付',
+  BANK_CHECK_REQUIRED: '請先核對本班銀行實際入帳金額',
+  BANK_CHECK_CHANGED: '銀行核對已更新，請返回核對最新金額',
+  BANK_APPROVAL_REQUIRED: '銀行有差額，請填寫原因並以店主密碼核准',
+  BANK_AMOUNT_INVALID: '請輸入正確的銀行入帳金額',
   BANK_PENDING: '請先到出餐進度核對銀行轉帳',
   COUNT_CHANGED: '盤點已更新，請重新檢查差額',
   COUNT_LOCKED: '已盤點，不能再變更本班交易',
   SYNC_UNKNOWN: '無法確認同步狀態，請重新連線',
   SYNC_PENDING: '還有待確認的紀錄，請先核對',
   SHIFT_NOT_OPEN: '班次已變更，請重新查看',
-  HANDOVER_REQUIRED: '還有未交餐訂單，請到出餐進度處理',
+  HANDOVER_REQUIRED: '還有未出餐訂單，請到出餐進度處理',
   INVALID_INPUT: '輸入內容不完整或格式錯誤',
   RECOUNT_LIMIT: '本班已覆點一次',
-  RETENTION_INVALID: '留存張數超過實點',
+  RETENTION_INVALID: '保留數量超過實盤數量',
   REFUND_UNAVAILABLE: '本次退款已處理或紀錄有異動，請返回核對',
 }
 function notice(text) {
@@ -211,7 +219,7 @@ function render() {
   const tabs = owner
     ? [
         ['sale', '點餐'],
-        ['board', ready ? '可交餐 ' + ready : '出餐進度'],
+        ['board', ready ? '可出餐 ' + ready : '出餐進度'],
         ['menu', '菜單'],
         ['close', '關帳'],
         ['report', '報表'],
@@ -235,8 +243,11 @@ function render() {
     : '離線 · 暫停更新，請與收銀台確認餐點'
   if (queued?.length === 0 && !cart.length && !modal.open) $('#update small').textContent = ''
   if (owner && tab === 'sync') main.innerHTML = queueList(queued)
-  else if (owner && tab === 'report') main.innerHTML = reports(reportRows)
-  else if (tab === 'menu' && owner && menuMode && s.menu_token)
+  else if (owner && tab === 'report') {
+    const opened = new Set([...main.querySelectorAll('.shift-report[open]')].map((d) => d.dataset.shift))
+    main.innerHTML = reports(reportRows)
+    for (const d of main.querySelectorAll('.shift-report')) d.open = opened.has(d.dataset.shift)
+  } else if (tab === 'menu' && owner && menuMode && s.menu_token)
     main.innerHTML = manageMenu(s, menuMode === 'removed', selectedSkus, expandedCategories)
   else if (tab === 'menu') main.innerHTML = config(s, owner, expandedCategories)
   else if (tab === 'board' && history) {
@@ -306,11 +317,12 @@ async function take(next, disconnected = false) {
   }
   if (prior && prior.cursor !== next.cursor) {
     const alerts = []
+    const lastSeq = Number((prior.lastSyncedCursor || prior.cursor).split('-')[0])
     for (const o of next.orders) {
       const old = prior.orders.find((x) => x.id === o.id)
       if (!owner && !old && active(o)) alerts.push('#' + o.number + ' 新單')
-      else if (owner && o.status === 'ready' && old?.status !== 'ready')
-        alerts.push('#' + o.number + ' 可交餐')
+      else if (owner && o.kitchen_ready_seq > lastSeq)
+        alerts.push('#' + o.number + ' 餐點已完成')
       else if (!owner && o.remake_reason && !old?.remake_reason) alerts.push('#' + o.number + ' 補做')
       else if (!owner && o.lines.some((i, n) => i.cancelled && !old?.lines[n]?.cancelled))
         alerts.push('#' + o.number + ' 有餐點取消')
@@ -379,9 +391,12 @@ async function refresh() {
 function ask(title, html, ok, fn) {
   $('#fields').innerHTML = '<h2>' + esc(title) + '</h2>' + html
   $('#yes').textContent = ok
-  $('#form .error').textContent = ''
+  $('#form > .error').textContent = ''
   submit = fn
-  if (!modal.open) modal.showModal()
+  if (!modal.open) {
+    modal.append($('#notice'))
+    modal.showModal()
+  }
 }
 $('#back').onclick = () => modal.close()
 modal.oncancel = (e) => {
@@ -389,6 +404,7 @@ modal.oncancel = (e) => {
 }
 modal.onclose = () => {
   if (!modal.open) {
+    document.body.append($('#notice'))
     $('#fields').innerHTML = ''
     if (queued?.length === 0 && !cart.length) $('#update small').textContent = ''
   }
@@ -405,7 +421,7 @@ async function run(fn) {
       : e instanceof TypeError || e.name === 'TimeoutError'
         ? '連線中斷，結果尚未確認，請先重新核對'
         : e.message
-    if (modal.open) $('#form .error').textContent = msg
+    if (modal.open) $('#form > .error').textContent = msg
     else notice(msg)
     await refresh()
   } finally {
@@ -454,6 +470,7 @@ function payment() {
   if (!queued || !cart.length) throw queue.unavailable()
   if (cart.some((i) => !state.menu.some((m) => m.sku_id === i.line.sku_id)))
     throw new Error('草稿含已移除的餐點，請先移除該項或恢復販售。')
+  queue.checkAddons(state.addons, cart.map((i) => i.line))
   if (cart.length > 200 || cart.some((i) => i.line.addons.length > 20) || total(cart) > 100000000000)
     throw new Error('本單超過單筆上限，請拆單收款。')
   const items = cart,
@@ -498,10 +515,16 @@ function payment() {
           '<label class="check"><input name="observed" type="checkbox" required>已確認銀行實際入帳 ' +
           money(due) +
           '</label>'
-        : `<label>實收（元）<input type="number" min="${due / 100}" name="cash" max="1000000000" inputmode="numeric" required value="${due / 100}"></label><div class="price" id="change">找零 $0</div>`
-    if (form.elements.cash)
-      form.elements.cash.oninput = () =>
-        ($('#change').textContent = '找零 ' + money(Number(form.elements.cash.value) * 100 - due))
+        : `<label>實收（元）<input type="number" min="${due / 100}" name="cash" max="1000000000" inputmode="numeric" required value="${due / 100}"></label><div class="price" id="change" aria-live="polite">找零 $0</div>`
+    $('#yes').disabled = false
+    const cash = form.elements.cash
+    if (cash) cash.oninput = () => {
+      const delta = Number(cash.value) * 100 - due
+      const short = delta < 0
+      $('#change').textContent = (short ? '尚差 ' : '找零 ') + money(Math.abs(delta))
+      $('#change').classList.toggle('error', short)
+      $('#yes').disabled = !cash.validity.valid
+    }
   }
   method.onchange()
 }
@@ -514,12 +537,7 @@ function edit(index) {
   const sauces = p.sauces
     .map(
       (s) =>
-        `<label>${esc(s.name)}<select name="${s.id}">${[
-          ['normal', '正常'],
-          ['none', '不加'],
-          ['extra', '加量'],
-        ]
-          .filter(([k]) => k === 'normal' || (k === 'none' ? s.allow_omit : s.allow_extra))
+        `<label>${esc(s.name)}<select name="${s.id}">${Object.entries(sauceLabels)
           .map(
             ([key, label]) =>
               `<option value="${key}" ${line.sauces[s.id] === key ? 'selected' : ''}>${label}</option>`,
@@ -527,10 +545,16 @@ function edit(index) {
           .join('')}</select></label>`,
     )
     .join('')
-  const add = state.addons
+  const options = state.addons
+  queue.checkAddons(options, [line])
+  const add = options
     .map(
-      (a) =>
-        `<label>${esc(a.name)} ＋${money(a.unit_price_minor)}<input name="${a.addon_id}" type="number" min="0" max="10" value="${line.addons.find((x) => x.addon_id === a.addon_id)?.count || 0}"></label>`,
+      (a) => {
+        const count = line.addons.find((x) => x.addon_id === a.addon_id)?.count || 0
+        return `<div class="addon-choice"><label class="check"><input type="checkbox" ${count ? 'checked' : ''}>
+          ${esc(a.name)} ＋${money(a.unit_price_minor)}</label>
+          <input aria-label="${esc(a.name)}數量" name="addon-${a.addon_id}" inputmode="numeric" type="number" min="0" max="10" value="${count}"></div>`
+      },
     )
     .join('')
   ask(
@@ -546,10 +570,10 @@ function edit(index) {
       for (const s of p.sauces) {
         const level = f.get(s.id)
         line.sauces[s.id] = level
-        if (level !== 'normal') notes.push(s.name + (level === 'none' ? '不加' : '加量'))
+        if (level !== 'normal') notes.push(s.name + sauceLabels[level])
       }
-      for (const a of state.addons) {
-        const count = Number(f.get(a.addon_id))
+      for (const a of options) {
+        const count = Number(f.get('addon-' + a.addon_id))
         if (count) {
           line.addons.push({ addon_id: a.addon_id, version_id: a.version_id, count })
           item.pricedAddons.push({ ...a, count })
@@ -561,6 +585,11 @@ function edit(index) {
       await persist(items, serial)
     },
   )
+  for (const row of form.querySelectorAll('.addon-choice')) {
+    const [box, count] = row.querySelectorAll('input')
+    box.onchange = () => { count.value = box.checked ? 1 : 0 }
+    count.oninput = () => { box.checked = Number(count.value) > 0 }
+  }
 }
 
 function closing() {
@@ -581,33 +610,70 @@ function closing() {
         waiting
           .map(
             (o) =>
-              `<p>#${esc(o.number)} · ${o.refund_pending ? '待退現' : o.needs_check ? '轉帳待核對' : '待完成或交餐'}</p>`,
+              `<p>#${esc(o.number)} · ${o.refund_pending ? '待退現' : o.needs_check ? '轉帳待核對' : '待完成或出餐'}</p>`,
           )
           .join('') +
         btn('tab', cart.length ? '返回點餐' : '查看出餐進度', 'primary', cart.length ? 'sale' : 'board'),
     )
+  const bank = state.bank_reconciliation
   if (!b)
     return panel(
-      '<p>本班訂單已處理完成。請清點抽屜內現金，送出後才會顯示帳面金額。</p>' +
+      `<p>銀行轉帳 ${bank.transfer_count} 筆　應入帳總額 ${money(bank.expected_minor)}</p>
+      <p>請先清點抽屜內現金，送出後才會顯示帳面現金，再核對銀行入帳。</p>` +
         btn('count', '開始盤點', 'primary'),
     )
   const delta = b.difference_minor
+  const cashPending = delta && !b.approved
+  const bankPending = bank.actual_minor == null
+  const exception = delta || bank.difference_minor
   const recount =
     b.count.phase === 'closing' ? btn('recount', '重新覆點（限一次）') : '<p>已使用一次覆點</p>'
   return panel(
-    `<p>帳面 ${money(b.expected_minor)}　實點 ${money(b.count.total_minor)}</p><h2>差額 ${money(delta)}</h2>${recount}` +
-      (delta && !b.approved
-        ? btn('approve', '查核並核准差額', 'accent')
-        : btn('close', delta ? '例外關帳' : '正常關帳', 'primary')),
+    `<div class="panel stack"><h2>現金盤點</h2>
+      <p>應有現金 ${money(b.expected_minor)}　實盤現金 ${money(b.count.total_minor)}</p>
+      <h2 class="${delta ? 'error' : ''}">${difference(delta)}</h2>${recount}
+      ${cashPending ? btn('approve', '查核並核准差額', 'accent') : b.approved ? '<b>現金差額已核准</b>' : ''}
+    </div>
+    <div class="panel stack"><h2>銀行入帳核對</h2>${bankSummary(bank)}
+      ${btn('bank-total', bankPending ? '輸入銀行實際入帳金額' : '重新核對銀行入帳', bankPending ? 'primary' : '')}
+    </div>
+    <p>現金和銀行分開核對，差額不能互抵。</p>
+    ${cashPending || bankPending ? '' : btn('close', exception ? '例外關帳' : '正常關帳', 'primary')}`,
   )
+}
+function bankDialog() {
+  const bank = state.bank_reconciliation
+  const ref = { ...command(), previous_id: bank.check_id }
+  ask('本班銀行入帳核對',
+    `<p>銀行轉帳 ${bank.transfer_count} 筆　應入帳總額 ${money(bank.expected_minor)}</p>
+    <label>銀行實際入帳金額（元）<input required type="number" name="actual" min="0" max="1000000000" inputmode="numeric"></label>
+    <strong id="bank-result" aria-live="polite"></strong>
+    <div id="bank-reason">${reason}</div><div id="bank-approval">${password}</div>
+    ${bank.check_id ? '<p>重新核對會保留原紀錄，請輸入店主密碼。</p>' : ''}`,
+    '確認入帳相符', (f) => write('shifts/bank', {
+      ...ref, actual_minor: Number(f.get('actual')) * 100,
+      reason: f.get('reason') || '', password: f.get('password') || null,
+    }))
+  const actual = form.elements.actual
+  actual.oninput = () => {
+    const delta = actual.validity.valid ? Number(actual.value) * 100 - bank.expected_minor : null
+    const mismatch = !!delta
+    const approve = mismatch || !!bank.check_id
+    $('#bank-result').textContent = bankDifference(delta)
+    $('#bank-result').classList.toggle('error', mismatch)
+    $('#bank-reason').hidden = form.elements.reason.disabled = !mismatch
+    $('#bank-approval').hidden = form.elements.password.disabled = !approve
+    $('#yes').textContent = mismatch ? '核准銀行差額' : '確認入帳相符'
+  }
+  actual.oninput()
 }
 function countDialog(action) {
   const b = state.balance,
     closing = action === 'close',
-    exception = !!b?.difference_minor
+    exception = !!(b?.difference_minor || state.bank_reconciliation?.difference_minor)
   const ref = command()
   if (action === 'open') ref.shift_id = uuid()
-  if (closing) Object.assign(ref, { count_id: b.count.count_id, exception })
+  if (closing) Object.assign(ref, { count_id: b.count.count_id, bank_check_id: state.bank_reconciliation.check_id, exception })
   const heading = {
     open: '開班現金',
     count: '抽屜實點',
@@ -617,7 +683,7 @@ function countDialog(action) {
   ask(
     heading,
     '<p>' +
-      (closing ? '請輸入留存張數，其餘取出。' : '請輸入各面額張數，未填視為 0。') +
+      (closing ? '請輸入各面額數量作為保留零用金，其餘取出。' : '請輸入各面額數量，未填視為 0。') +
       '</p>' +
       counts(closing ? b.count.denominations : null) +
       (closing && exception ? password : ''),
@@ -639,8 +705,20 @@ function countDialog(action) {
       (s, [u, n]) => s + Number(u) * n,
       0,
     )
+    if (closing) {
+      for (const cell of form.querySelectorAll('[data-withdraw]')) {
+        const input = form.elements.namedItem(cell.dataset.withdraw)
+        cell.textContent = input.validity.valid ? Number(input.max) - Number(input.value) : '請核對'
+      }
+      const invalid = !!form.querySelector('.denoms :invalid')
+      $('#subtotal').classList.toggle('error', invalid)
+      if (invalid) {
+        $('#subtotal').textContent = '請核對保留數量，不可超過實盤數量'
+        return
+      }
+    }
     $('#subtotal').textContent = closing
-      ? '留存 ' + money(value) + ' · 取出 ' + money(b.count.total_minor - value)
+      ? '保留零用金 ' + money(value) + ' · 總應取出金額 ' + money(b.count.total_minor - value)
       : '合計 ' + money(value)
   }
   $('.denoms').oninput = sum
@@ -872,25 +950,21 @@ async function click(action, id) {
   }
   if (action === 'apply-menu') return confirmMenuSelection()
   if (action === 'clear-menu') return clearMenu()
-  if (action === 'addon')
-    return ask(
-      '新增加料',
-      '<label>名稱<input required name="name" maxlength="80"></label><label>售價（元）<input type="number" min="1" name="price" required></label>',
-      '儲存',
-      (f) =>
-        write('addons', {
-          addon_id: uuid(),
-          version_id: uuid(),
-          name: f.get('name'),
-          unit_price_minor: Number(f.get('price')) * 100,
-          active: true,
-        }),
-    )
-  if (action === 'retire') {
-    const { name, unit_price_minor } = state.addons.find((a) => a.addon_id === id)
-    return ask('下架 ' + name, '既有訂單會保留原有加料。', '確認下架', () =>
-      write('addons', { name, unit_price_minor, addon_id: id, version_id: uuid(), active: false }),
-    )
+  if (['addon', 'edit-addon', 'toggle-addon'].includes(action)) {
+    const item = [...state.addons, ...(state.inactive_addons || [])].find((a) => a.addon_id === id)
+    if (action !== 'addon' && !item) throw new Error(messages.MENU_CHANGED)
+    const save = (name, price, active) => write('addons', {
+      addon_id: item?.addon_id || uuid(), version_id: uuid(), name, unit_price_minor: price, active,
+    })
+    if (action === 'toggle-addon') {
+      const verb = item.active ? '停用' : '啟用'
+      return ask(verb + ' ' + item.name, '既有訂單會保留原有加料及售價。', '確認' + verb,
+        () => save(item.name, item.unit_price_minor, !item.active))
+    }
+    return ask(item ? '編輯加料' : '新增加料',
+      `<label>名稱<input required name="name" maxlength="80" value="${esc(item?.name)}"></label>
+      <label>售價（元）<input type="number" min="1" name="price" required value="${item ? item.unit_price_minor / 100 : ''}"></label>`,
+      '儲存', (f) => save(f.get('name').trim().normalize('NFC'), Number(f.get('price')) * 100, item ? !!item.active : true))
   }
   if (action === 'stock')
     return write('availability', {
@@ -899,9 +973,10 @@ async function click(action, id) {
       unavailable: !state.menu.find((m) => m.sku_id === id).sold_out,
     })
   if (['count', 'open', 'recount', 'close'].includes(action)) return countDialog(action)
+  if (action === 'bank-total') return bankDialog()
   if (action === 'approve') {
     const ref = { ...command(), count_id: state.balance.count.count_id }
-    return ask('差額 ' + money(state.balance.difference_minor), reason + password, '核准差額', (f) =>
+    return ask(difference(state.balance.difference_minor), reason + password, '核准差額', (f) =>
       write('shifts/approve', { ...ref, ...Object.fromEntries(f) }),
     )
   }
@@ -963,7 +1038,11 @@ async function click(action, id) {
       )
     if (action === 'remake') return remake(o, ref)
     if (action === 'handover') return write('handover', ref)
-    if (['finish', 'complete', 'accept', 'start'].includes(action))
+    if (action === 'kitchen_fallback')
+      return ask('廚房離線代完成 · #' + o.number,
+        '僅限廚房平板斷線或沒電時使用。請確認剩餘廚房餐點都已做好。這項操作不會完成飲品。',
+        '確認代完成', () => write('progress', { ...ref, action }))
+    if (['finish', 'complete', 'complete_drinks', 'accept', 'start'].includes(action))
       return write('progress', { ...ref, action: line ? 'complete' : action, item_id: line })
   }
   render()

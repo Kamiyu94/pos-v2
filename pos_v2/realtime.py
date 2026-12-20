@@ -12,8 +12,8 @@ from .catalog import catalog, hidden_skus
 from .contracts import DomainError, digest
 from .db import connection
 from .ledger import read_events
-from .orders import addons, project, unchecked
-from .shifts import _approval, _balance
+from .orders import addons, preparation_status, project, unchecked
+from .shifts import _approval, _balance, bank_balance
 
 
 def terminal(db, actor):
@@ -76,9 +76,19 @@ def _view(row, owner, unverified, sauces, *, record):
     result = {k: row[k] for k in ("id", "revision", "number", "at", "status")}
     result.update(
         lines=lines,
+        remake=row["remakes"][-1] if row["remake_items"] else None,
         remake_reason=row["remedy"]["reason"] if row["remedy"] else None,
         refund_pending=bool(row["refund"]),
     )
+    if not full and row["status"] not in ("handed", "cancelled", "ready"):
+        states = {line["status"] for line in lines if not line["cancelled"]}
+        if states:
+            stage = preparation_status(states)
+            result["status"] = "kitchen_ready" if stage == "ready" else stage
+    if record:
+        result["remakes"] = row["remakes"]
+    if owner:
+        result["kitchen_ready_seq"] = row["kitchen_ready_seq"]
     if full:
         result.update(
             method=order["payment_method"],
@@ -123,7 +133,6 @@ def _record_shift(db, shift, number, owner, cashier):
     lines = {(o["id"], i["id"]): i for o in orders for i in o["lines"]}
     for order in orders:
         order["handovers"] = []
-        order["remakes"] = []
     for event in events:
         order = by_id.get(event["entity_id"])
         if not order:
@@ -136,12 +145,6 @@ def _record_shift(db, shift, number, owner, cashier):
             )
         elif kind == "order_handed_over":
             order["handovers"].append(at)
-        elif kind == "remedy_created":
-            order["remakes"].append(
-                {"at": at, "reason": payload["reason"], "item_ids": payload["item_ids"]}
-            )
-        elif kind == "remedy_completed":
-            order["remakes"][-1]["completed_at"] = at
         elif kind == "refund_approved":
             refund = {"at": at, "amount_minor": payload["calculation"]["refund_minor"]}
             if owner:
@@ -237,7 +240,9 @@ def state(path, token):
             result["menu_version"] = db.execute("SELECT max(version) FROM menu_imports").fetchone()[
                 0
             ]
-            result["addons"] = list(addons(db).values())
+            options = addons(db, include_inactive=True).values()
+            result["addons"] = [a for a in options if a["active"]]
+            result["inactive_addons"] = [a for a in options if not a["active"]]
             result["expires_at"] = db.execute(
                 "SELECT expires_at FROM sessions WHERE token_hash=?", (token_hash(token),)
             ).fetchone()[0]
@@ -249,6 +254,8 @@ def state(path, token):
             history = read_events(db, shift["first_seq"] - 1)
             result["orders"] = _shift_orders(db, shift["id"], history, owner)
             result["counted"] = any(e["event_type"] == "cash_counted" for e in history)
+            if owner:
+                result["bank_reconciliation"] = bank_balance(history)
             if owner and result["counted"]:
                 count, _, expected, delta = _balance(history)
                 result["balance"] = {

@@ -182,6 +182,7 @@ def build_package(
             }
         )
     cash_rows = []
+    reconciled = []
     for e in events:
         p = e["payload"]
         row = {
@@ -221,6 +222,26 @@ def build_package(
                 reserve_yuan=yuan(c["reserve_minor"]),
                 state=c["status"],
             )
+            if bank := c.get("bank_reconciliation"):
+                reason = next(
+                    (x["reason"] for x in c["exceptions"] if x["kind"] == "cash_difference"), None
+                )
+                row.update(
+                    cash_difference_reason=reason,
+                    bank_transfer_count=bank["transfer_count"],
+                    bank_expected_yuan=yuan(bank["expected_minor"]),
+                    bank_actual_yuan=yuan(bank["actual_minor"]),
+                    bank_difference_yuan=yuan(bank["difference_minor"]),
+                    bank_difference_reason=bank["reason"],
+                )
+                reconciled.append(
+                    {
+                        "closing_id": c["closing_id"],
+                        "cash_difference_minor": c["difference_minor"],
+                        "cash_difference_reason": reason,
+                        "bank_reconciliation": bank,
+                    }
+                )
             cash_rows.append(row)
     totals = {k: sum(e["effects"][k] for e in events) for k in MONEY_EFFECTS}
     files = {
@@ -234,9 +255,14 @@ def build_package(
                 "event_count": len(events),
                 "money_unit": "TWD minor (100 = 1 yuan)",
                 "effects": totals,
+                **({"closings": reconciled} if reconciled else {}),
             }
         ),
-        "README.txt": "沛鼎 POS 交換檔\nTEST 測試資料；不得匯入正式 ERP。\nJSON 才是機器匯入來源；CSV 僅供核對。下載不表示已匯入，須驗簽回條。\n".encode(),
+        "README.txt": "沛鼎 POS 交換檔\nTEST 測試資料；不得匯入正式 ERP。\nJSON 才是機器匯入來源；CSV 僅供核對。下載不表示已匯入，須驗簽回條。\n"
+        "補做僅記錄於事件與出餐記錄，remedy_completed 不會自動扣 ERP 庫存，請於盤點時人工核對耗用。\n"
+        "含付費加料的訂單請在 ERP 人工核對耗用。\n"
+        "data.json 的 order_snapshots[].items[] 保留下單原始快照供 ERP 防竄改核對，"
+        "preparation_state 不隨製作進度更新。實際完成與出餐狀態請看 events 與 handover_state。\n".encode(),
     }
     rows = {
         "data.json": len(events),

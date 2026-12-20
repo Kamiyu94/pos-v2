@@ -72,7 +72,8 @@
         "closing_recorded",
         "closing_corrected",
         "offline_reconciled",
-        "meal_maintenance_settled"
+        "meal_maintenance_settled",
+        "bank_reconciled"
       ]
     },
     "event_version": {
@@ -1021,7 +1022,8 @@
             "unsynced",
             "device_missing",
             "cash_difference",
-            "other"
+            "other",
+            "bank_difference"
           ]
         },
         "entity_id": {
@@ -1142,6 +1144,9 @@
               "type": "null"
             }
           ]
+        },
+        "bank_reconciliation": {
+          "$ref": "#/$defs/bank_reconciliation"
         }
       },
       "required": [
@@ -1200,6 +1205,62 @@
         "bank_delta_minor",
         "refund_payable_delta_minor",
         "inventory"
+      ],
+      "additionalProperties": false
+    },
+    "bank_reconciliation": {
+      "type": "object",
+      "properties": {
+        "check_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transfer_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expected_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "actual_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "difference_minor": {
+          "type": "integer",
+          "minimum": -100000000000,
+          "maximum": 100000000000
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "check_id",
+        "transfer_count",
+        "expected_minor",
+        "actual_minor",
+        "difference_minor",
+        "reason"
       ],
       "additionalProperties": false
     }
@@ -1516,6 +1577,9 @@
                 "type": "integer",
                 "minimum": -100000000000,
                 "maximum": 100000000000
+              },
+              "bank_reconciliation": {
+                "$ref": "#/$defs/bank_reconciliation"
               }
             },
             "required": [
@@ -3235,6 +3299,36 @@
                 "maxLength": 300
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "bank_reconciled"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/bank_reconciliation"
+              },
+              {
+                "properties": {
+                  "check_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
           }
         }
       }

@@ -22,7 +22,7 @@ STATUS_EVENTS = {"catalog_published", "campaign_published", "campaign_stopped",
                  "kitchen_received", "item_started", "item_paused", "item_completed",
                  "item_reopened", "drink_ready", "drink_reopened", "order_handed_over",
                  "handover_reopened", "remedy_created", "remedy_completed", "cash_counted",
-                 "closing_recorded", "closing_corrected", "offline_reconciled"}
+                 "closing_recorded", "closing_corrected", "offline_reconciled", "bank_reconciled"}
 
 
 def check_basic_effects(event):

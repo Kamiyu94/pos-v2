@@ -84,8 +84,9 @@ def shifts(p, url, folder, erp):
         p.wait_for_function("document.querySelector('#sync').hidden")
         click("出餐進度")
         for _ in range(n):
-            click("代完成全部")
-            click("確認交餐")
+            click("廚房離線代完成")
+            click("確認代完成")
+            click("確認出餐")
         click("關帳")
         click("開始盤點")
 
@@ -304,11 +305,12 @@ def shifts(p, url, folder, erp):
     print("PASS two offline payments -> offline reload -> exact ordered replay and acknowledgments")
     handover(2)
     count({1000: 1})
-    p.get_by_text("差額 $-150", exact=True).wait_for()
+    p.get_by_text("現金短少 $150", exact=True).wait_for()
     shot("blind-count")
     click("重新覆點（限一次）")
     count({1000: 1, 100: 1, 50: 1})
     button(p, "正常關帳").wait_for()
+    p.get_by_text("相符", exact=True).wait_for()
     shot("recount")
     data = close(2, [6500, 8500])
     counts = [e["payload"] for e in data["events"] if e["event_type"] == "cash_counted"]
@@ -327,7 +329,15 @@ def shifts(p, url, folder, erp):
     click("報表")
     p.locator(".summary").nth(2).wait_for()
     assert p.locator(".summary").count() == 3
+    summary = p.locator(".shift-report").first
+    assert "現金短少 $750" in summary.inner_text()
+    summary.locator("summary").click()
+    assert "差額核准原因　已核對現金短少" in summary.inner_text()
+    assert "總應取出金額 $315" in summary.inner_text()
+    assert summary.locator("tbody tr").first.locator("td").all_inner_texts() == ["3", "0", "3"]
     shot("reports")
+    summary.locator("summary").click()
+    assert not summary.locator("table").is_visible()
     click("點餐")
     opening()
     print("PASS daily report + shift 4 opened")

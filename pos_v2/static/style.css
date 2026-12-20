@@ -631,6 +631,7 @@ footer button.primary {
   gap: 10px;
 }
 #notice {
+  pointer-events: none;
   position: fixed;
   bottom: 24px;
   left: 50%;
@@ -742,4 +743,60 @@ footer button.primary {
 }
 article small {
   overflow-wrap: anywhere;
+}
+
+.addon-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px;
+  gap: 12px;
+  align-items: center;
+}
+.addon-choice label {
+  overflow-wrap: anywhere;
+}
+.fallback {
+  color: var(--muted);
+  background: transparent;
+  border-style: dashed;
+  font-size: 0.93rem;
+}
+.denoms small {
+  line-height: 1.5;
+}
+.denoms b {
+  color: var(--ink);
+}
+.shift-report summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding: 14px 8px;
+  color: var(--ink);
+  touch-action: manipulation;
+}
+.shift-report summary span {
+  display: inline-block;
+  margin-left: 12px;
+}
+.shift-report table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.shift-report th,
+.shift-report td {
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.shift-report thead {
+  background: #edf7f1;
+}
+.shift-report td:last-child {
+  font-weight: 700;
+  color: var(--green);
+}
+@media (max-width: 510px) {
+  .denoms {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

@@ -153,7 +153,7 @@ class Shift(OrderActions):
                 date = shift["business_date"]
                 history = read_events(db, shift["first_seq"] - 1)
                 counted = bool(_ids(history, "cash_counted"))
-                if counted != (operation in ("recount", "approve", "close", "exception")):
+                if counted != (operation in ("recount", "approve", "bank", "close", "exception")):
                     raise DomainError("COUNT_LOCKED" if counted else "COUNT_REQUIRED")
             store = db.execute("SELECT * FROM store").fetchone()
             events = []
@@ -367,7 +367,7 @@ class Shift(OrderActions):
                 if row["status"] not in ("handed", "cancelled") or row["remedy"]
             }
             if waiting:
-                raise DomainError("HANDOVER_REQUIRED", f"待交餐 {sorted(waiting)}")
+                raise DomainError("HANDOVER_REQUIRED", f"待出餐 {sorted(waiting)}")
             emit("cash_counted", count)
 
         return self._run(command_id, "count", [count["denominations"], pending], run)
@@ -430,7 +430,57 @@ class Shift(OrderActions):
             confirmation=SensitiveAction.DIFFERENCE,
         )
 
-    def close(self, command_id, retain, *, pending, exception=False, password=None, count_id=None):
+    def reconcile_bank(
+        self, command_id, actual_minor, *, previous_id=None, reason="", password=None
+    ):
+        """Record a separate check. Cash recounts never authorize or invalidate it."""
+
+        def run(db, history, emit, actor, date):
+            bank = bank_balance(history)
+            if previous_id != bank["check_id"]:
+                raise DomainError("BANK_CHECK_CHANGED")
+            if (
+                type(actual_minor) is not int
+                or not 0 <= actual_minor <= 100_000_000_000
+                or actual_minor % 100
+            ):
+                raise DomainError("BANK_AMOUNT_INVALID")
+            delta = actual_minor - bank["expected_minor"]
+            if delta and (not reason.strip() or not password):
+                raise DomainError("BANK_APPROVAL_REQUIRED")
+            if previous_id and not password:
+                raise DomainError("OWNER_CONFIRMATION_FAILED")
+            emit(
+                "bank_reconciled",
+                {
+                    **bank,
+                    "check_id": uid(),
+                    "actual_minor": actual_minor,
+                    "difference_minor": delta,
+                    "reason": reason.strip() if delta else None,
+                },
+            )
+
+        return self._run(
+            command_id,
+            "bank",
+            [actual_minor, previous_id, reason],
+            run,
+            password=password,
+            confirmation=SensitiveAction.DIFFERENCE if password else None,
+        )
+
+    def close(
+        self,
+        command_id,
+        retain,
+        *,
+        pending,
+        exception=False,
+        password=None,
+        count_id=None,
+        bank_check_id=None,
+    ):
         retained = _count(retain, "closing")
 
         def run(db, history, emit, actor, date):
@@ -443,7 +493,12 @@ class Shift(OrderActions):
             if any(n > available.get(unit, 0) for unit, n in retain.items()):
                 raise DomainError("RETENTION_INVALID")
             exceptions = []
-            if exception is not bool(difference):
+            bank = bank_balance(history)
+            if bank["actual_minor"] is None:
+                raise DomainError("BANK_CHECK_REQUIRED")
+            if bank_check_id != bank["check_id"]:
+                raise DomainError("BANK_CHECK_CHANGED")
+            if exception is not bool(difference or bank["difference_minor"]):
                 raise DomainError("CLOSURE_STATUS_MISMATCH")
             if difference:
                 approval = _approval(history, count)
@@ -461,14 +516,38 @@ class Shift(OrderActions):
                         "resolved": True,
                     }
                 ]
+            if bank["difference_minor"]:
+                approved = next(
+                    e for e in reversed(history) if e["event_type"] == "bank_reconciled"
+                )
+                if not approved["authorized_by_id"] or not bank["reason"]:
+                    raise DomainError("BANK_APPROVAL_REQUIRED")
+                exceptions.append(
+                    {
+                        "exception_id": uid(),
+                        "kind": "bank_difference",
+                        "entity_id": bank["check_id"],
+                        "amount_minor": abs(bank["difference_minor"]),
+                        "responsible_actor_id": approved["authorized_by_id"],
+                        "due_at": approved["created_at"],
+                        "reason": bank["reason"],
+                        "resolved": True,
+                    }
+                )
             emit(
                 "shift_closed",
-                {"shift_id": self.id, "count": count, "difference_minor": difference},
+                {
+                    "shift_id": self.id,
+                    "count": count,
+                    "difference_minor": difference,
+                    "bank_reconciliation": bank,
+                },
             )
             emit(
                 "closing_recorded",
                 {
                     "closing_id": uid(),
+                    "bank_reconciliation": bank,
                     "version": 1,
                     "count": count,
                     "status": "exception" if exception else "normal",
@@ -488,7 +567,8 @@ class Shift(OrderActions):
         return self._run(
             command_id,
             "exception" if exception else "close",
-            [retained["denominations"], pending, count_id],
+            [retained["denominations"], pending, count_id]
+            + ([bank_check_id] if bank_check_id else []),
             run,
             password=password,
             confirmation=SensitiveAction.EXCEPTION if exception else None,
@@ -534,3 +614,23 @@ def _balance(history):
     opening = history[0]["payload"]["count"]["total_minor"]
     expected = opening + sum(e["effects"]["cash_delta_minor"] for e in history)
     return count, opening, expected, count["total_minor"] - expected
+
+
+def bank_balance(history):
+    # Refunds are paid from the drawer, including refunds of bank purchases.
+    for event in reversed(history):
+        if event["event_type"] == "bank_reconciled":
+            return event["payload"]
+    payments = [
+        e["payload"]["movement"]["amount_minor"]
+        for e in history
+        if e["event_type"] == "payment_confirmed" and e["payload"]["movement"]["account"] == "bank"
+    ]
+    return {
+        "check_id": None,
+        "transfer_count": len(payments),
+        "expected_minor": sum(payments),
+        "actual_minor": None if payments else 0,
+        "difference_minor": None if payments else 0,
+        "reason": None,
+    }

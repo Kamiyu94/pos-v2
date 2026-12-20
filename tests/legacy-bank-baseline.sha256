@@ -1,0 +1,4 @@
+7c3679b4893b283787ee132a0213421183bc1950666a3b535da392c75e3a6ac0  docs/pos/v1.3/contracts/csv-layouts.json
+410ad90721f2bc3869f9f3889ec78394d11bff5c5037db3edbf5c38454dbc04b  docs/pos/v1.3/contracts/data.schema.json
+cc73b95a83447055ab9b97f48f55f1f87207865b3afbaff7f7e909b22f7848da  pos_v2/event-1.1.schema.json
+bafb7e9c7036bc16773782951f9a071f8ca6aae7ce17613345ed4f1a386b0d04  pos_v2/exchange.py

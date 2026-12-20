@@ -77,7 +77,13 @@
       "retained_yuan",
       "withdrawn_yuan",
       "reserve_yuan",
-      "state"
+      "state",
+      "cash_difference_reason",
+      "bank_transfer_count",
+      "bank_expected_yuan",
+      "bank_actual_yuan",
+      "bank_difference_yuan",
+      "bank_difference_reason"
     ]
   }
 }

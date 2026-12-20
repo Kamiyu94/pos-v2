@@ -1,6 +1,6 @@
 158f80829c25512e943cf628eab09e3986c13cc89c04c2f643157323aa31be64  docs/pos/v1.3/contracts/command.schema.json
-7c3679b4893b283787ee132a0213421183bc1950666a3b535da392c75e3a6ac0  docs/pos/v1.3/contracts/csv-layouts.json
-410ad90721f2bc3869f9f3889ec78394d11bff5c5037db3edbf5c38454dbc04b  docs/pos/v1.3/contracts/data.schema.json
+d2c0b9b5a77becc7f259b79b38d14151f76a3586ec5eb0bc16540c07ab970a8c  docs/pos/v1.3/contracts/csv-layouts.json
+43f868f1d1cd5911a5d5d8e45eab8e4f6a9fbf8f7429a9c31bfac412048256a0  docs/pos/v1.3/contracts/data.schema.json
 1bb5eced46abd4cc7cda66c7913be096a56afe2a6bdb38586705607076531df5  docs/pos/v1.3/contracts/event.schema.json
 7d0f9026068fde913a0e4e22eb84fe7c64b4257b3ff3bddc169294c3077e9c7d  docs/pos/v1.3/contracts/manifest.schema.json
 74cf6d98f6fbfd0a1cf7de21e128719b87f00cfb48500a6f99d729779fa3b52d  docs/pos/v1.3/contracts/openapi.json
@@ -8,6 +8,6 @@ b41fbbf04eee407360e75b8cd0d8ea99edd4cb4bb238db661733a50c95a8e32e  docs/pos/v1.3/
 d18bb9339118d62d125bf8c2803a58d4fd4a305fd1463056ba5fbf260a944ff9  docs/pos/v1.3/contracts/receipt.schema.json
 c725cde5c926ce027d55936a4a79eb1eea156130c97e361b68726bd3b54a6f49  docs/pos/v1.3/contracts/response.schema.json
 90f25b9eeba6c6d292ddf1ee22adb13571c979c89a28262e94650af35bc83f47  pos_v2/command-1.1.schema.json
-cc73b95a83447055ab9b97f48f55f1f87207865b3afbaff7f7e909b22f7848da  pos_v2/event-1.1.schema.json
+798aebde3a402e70480397242d6cda170b09295e0e553417303a4dd2f748d5a7  pos_v2/event-1.1.schema.json
 51ee6bc2cea79ad91e33ae0f5aac4bb676ce79b41d1c2995ea68c342b835a68a  pos_v2/contracts.py
-bafb7e9c7036bc16773782951f9a071f8ca6aae7ce17613345ed4f1a386b0d04  pos_v2/exchange.py
+d59b3d71517f8d8fb62a14185128a6cb51441f2b10bbeeb225887c7d1302e22a  pos_v2/exchange.py

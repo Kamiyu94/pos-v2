@@ -56,7 +56,15 @@ class Difference(Command):
     password: SecretStr = Field(min_length=1, max_length=256)
 
 
+class BankReconciliation(Command):
+    actual_minor: Money
+    previous_id: Id | None = None
+    reason: str = Field(default="", max_length=500)
+    password: SecretStr | None = None
+
+
 class Closing(Counting):
+    bank_check_id: Id | None = None
     count_id: Id
     exception: bool = False
     password: SecretStr | None = None
@@ -72,7 +80,7 @@ class Line(Body):
     sku_id: Id
     catalog_version_id: Id
     note: str = Field(default="", max_length=200)
-    sauces: dict[Id, Literal["normal", "none", "extra"]] = {}
+    sauces: dict[Id, Literal["normal", "none", "less", "extra"]] = {}
     addons: list[Option] = Field(default_factory=list, max_length=20)
 
 
@@ -101,13 +109,13 @@ class Order(Command):
 
 
 class Progress(Order):
-    action: Literal["accept", "start", "complete"]
+    action: Literal["accept", "start", "complete", "complete_drinks", "kitchen_fallback"]
     item_id: Id | None = None
 
 
 class Remake(Order):
     item_ids: list[Id] = Field(min_length=1, max_length=200)
-    reason: Literal["漏做", "製作錯誤", "餐點打翻", "其他"]
+    reason: Literal["漏做", "製作錯誤", "其他"]
     detail: str = Field(default="", max_length=490)
 
 
@@ -159,6 +167,12 @@ def router(path: Path, erp_trust=None):
     def station(req, body):
         with connection(path) as db:
             actor = auth.current(db, token(req))
+            if (
+                isinstance(body, Progress)
+                and actor["username"] == "owner"
+                and body.action not in ("complete_drinks", "kitchen_fallback")
+            ):
+                raise DomainError("ACTION_INVALID")
             device = realtime.terminal(db, actor)
         return Shift(path, token(req), device, body.shift_id)
 
@@ -295,6 +309,16 @@ def router(path: Path, erp_trust=None):
             body.command_id, body.reason, body.password.get_secret_value(), count_id=body.count_id
         )
 
+    @routes.post("/shifts/bank")
+    def reconcile_bank(request: Request, body: BankReconciliation):
+        return station(request, body).reconcile_bank(
+            body.command_id,
+            body.actual_minor,
+            previous_id=body.previous_id,
+            reason=body.reason,
+            password=body.password.get_secret_value() if body.password else None,
+        )
+
     @routes.post("/shifts/close")
     def close(request: Request, body: Closing):
         return station(request, body).close(
@@ -302,6 +326,7 @@ def router(path: Path, erp_trust=None):
             {int(k): v for k, v in body.counts.items()},
             pending=body.pending,
             exception=body.exception,
+            bank_check_id=body.bank_check_id,
             password=body.password.get_secret_value() if body.password else None,
             count_id=body.count_id,
         )

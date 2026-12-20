@@ -38,7 +38,7 @@ def owner(db, token):
 
 
 def closed_shifts(db):
-    rows = db.execute("""SELECT s.id,s.business_date,s.first_seq,s.last_seq,e.body_json,
+    rows = db.execute("""SELECT s.id,s.business_date,s.first_seq,s.last_seq,s.retained,e.body_json,
         (SELECT content FROM signed_receipts WHERE batch_id=x.batch_id ORDER BY received_at DESC LIMIT 1) receipt
         FROM shifts s JOIN events e ON s.last_seq=e.event_seq
         LEFT JOIN closing_exports x ON x.shift_id=s.id ORDER BY s.last_seq DESC""")
@@ -49,7 +49,25 @@ def closed_shifts(db):
         result.append(
             {
                 **{k: row[k] for k in ("id", "business_date", "first_seq", "last_seq")},
-                **{k: closing[k] for k in ("status", "actual_minor", "difference_minor")},
+                **{
+                    k: closing[k]
+                    for k in (
+                        "status",
+                        "opening_minor",
+                        "expected_minor",
+                        "actual_minor",
+                        "difference_minor",
+                        "retained_minor",
+                        "withdrawn_minor",
+                    )
+                },
+                "bank_reconciliation": closing.get("bank_reconciliation"),
+                "difference_reason": next(
+                    (e["reason"] for e in closing["exceptions"] if e["kind"] == "cash_difference"),
+                    None,
+                ),
+                "denominations": closing["count"]["denominations"],
+                "retained": parse_json(row["retained"]),
                 "financial_state": receipt.get("financial_state"),
                 "inventory_state": receipt.get("inventory_state"),
             }

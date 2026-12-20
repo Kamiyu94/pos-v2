@@ -4,7 +4,7 @@
 
 ## 建議先看兩個案例
 
-[test_erp_roundtrip](../tests/test_roundtrip.py) 直接使用上層的 `peiding.service.ERP`、`peiding.menu` 和 `peiding.pos_package`，透過 ERP 自身的 migration 建立暫存資料庫。測試由 ERP 建立原料、醬料及三個規格，執行 `export_menu()`，再由 POS 驗證並保存菜單，將回執送回 `menu_receipt()`。ERP 顯示同步完成後才使用該規格點餐。POS 以 1,000 元開班，收取 100 元，找零 35 元，廚房確認完成，再由店主交餐。
+[test_erp_roundtrip](../tests/test_roundtrip.py) 直接使用上層的 `peiding.service.ERP`、`peiding.menu` 和 `peiding.pos_package`，透過 ERP 自身的 migration 建立暫存資料庫。測試由 ERP 建立原料、醬料及三個規格，執行 `export_menu()`，再由 POS 驗證並保存菜單，將回執送回 `menu_receipt()`。ERP 顯示同步完成後才使用該規格點餐。POS 以 1,000 元開班，收取 100 元，找零 35 元，廚房確認完成，再由店主出餐。
 
 | 關帳情境 | 正常 | 例外 |
 | --- | --- | --- |

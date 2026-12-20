@@ -50,6 +50,9 @@ def legacy(monkeypatch, tmp_path, request):
     source = request.config.getoption("--legacy-source")
     if not source:
         source = ROOT.parent / "output" / "pos-delivery-094-r2-winfix2-20261218" / "repo" / "source"
+    elif not source.is_absolute():
+        # Earlier fixtures may already have changed into a temporary database directory.
+        source = request.config.invocation_params.dir / source
     source = source.resolve()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "dont_write_bytecode", True)

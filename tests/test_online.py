@@ -511,7 +511,7 @@ async def test_cashier_without_kitchen_and_idempotency(shop, erp):
     pay = await post(c, "payments", **shop.pay)
     assert await post(c, "payments", **shop.pay) == pay
     await post(c, "payments", 409, **dict(shop.pay, command_id=uid()))
-    await post(c, "progress", action="complete", **order(shop, 2))
+    await post(c, "progress", action="kitchen_fallback", **order(shop, 2))
     await post(c, "handover", **order(shop, 4))
     shop.shift.count(uid(), {10000: 2, 5000: 1}, pending=0)
     shop.shift.close(uid(), {}, pending=0)
@@ -569,12 +569,21 @@ async def test_bank_partial_refund_reconciliation(shop, erp, legacy, tmp_path, m
     assert await post(c, "refunds/deliver", **delivery) == delivered
     await post(c, "refunds/deliver", 400, **dict(delivery, command_id=uid()))
     shop.shift.count(uid(), {1000: 3, 500: 1}, pending=0)
-    assert shop.shift.close(uid(), {}, pending=0)["expected_minor"] == 3500
+    bank_check = shop.shift.reconcile_bank(uid(), 15000)
+    assert (
+        shop.shift.close(uid(), {}, pending=0, bank_check_id=bank_check["check_id"])[
+            "expected_minor"
+        ]
+        == 3500
+    )
     (daily,) = (await c.get("/api/reports")).json()
     totals = (await records(k))["shifts"][0]["totals"]
     assert not totals["pending"]
     for key in ("cash", "bank", "refund", "revenue"):
         assert totals[key] == daily[key]
+    assert daily["opening_minor"] == 10000
+    assert daily["expected_minor"] == daily["actual_minor"] == daily["withdrawn_minor"] == 3500
+    assert not daily["difference_reason"] and daily["retained"] == []
     assert (daily["revenue"], daily["cash"], daily["bank"], daily["refund"]) == (
         8500,
         -6500,
@@ -627,14 +636,16 @@ async def test_sold_out_customization_and_remake(shop):
         and row["lines"][0]["note"] == "分開裝"
     )
     await post(k, "progress", action="complete", item_id=row["lines"][0]["id"], **order(shop, 2))
+    assert (await state(c))["orders"][0]["kitchen_ready_seq"] is None
     await post(c, "handover", 400, **order(shop, 3))
     await post(k, "progress", 409, action="complete", **order(shop, 2))
     await post(k, "progress", action="complete", **order(shop, 3))
     await post(k, "handover", 403, **order(shop, 4))
     first, other = row["lines"]
-    await post(c, "remake", reason="餐點打翻", item_ids=[first["id"]], **order(shop, 4))
+    await post(c, "remake", 422, reason="餐點打翻", item_ids=[first["id"]], **order(shop, 4))
+    await post(c, "remake", reason="漏做", item_ids=[first["id"]], **order(shop, 4))
     ticket = (await state(k))["orders"][0]
-    assert ticket["remake_reason"] == "餐點打翻" and ticket["status"] == "queued"
+    assert ticket["remake_reason"] == "漏做" and ticket["status"] == "queued"
     assert ticket["lines"] == [dict(first, remake=True)]
     await post(k, "progress", 400, action="complete", item_id=other["id"], **order(shop, 5))
     await post(k, "progress", action="accept", **order(shop, 5))
@@ -741,12 +752,26 @@ async def test_drink_separation_and_remake_after_handover(shop, erp):
     await post(k, "progress", action="complete", **order(shop, 2))
     await post(k, "progress", 400, action="complete", **order(shop, 3))
     await post(c, "handover", 400, **order(shop, 3))
-    await post(c, "progress", action="complete", **order(shop, 3))
+    seq = (await state(c))["orders"][0]["kitchen_ready_seq"]
+    assert seq
+    assert (await state(k))["orders"][0]["status"] == "kitchen_ready"
+    await post(c, "progress", action="complete_drinks", **order(shop, 3))
+    assert (await state(c))["orders"][0]["kitchen_ready_seq"] == seq
     await post(c, "handover", **order(shop, 4))
     ids = [i["id"] for i in (await state(c))["orders"][0]["lines"]]
     await post(c, "remake", item_ids=ids, reason="漏做", **order(shop, 5))
-    await post(c, "progress", action="complete", **order(shop, 6))
-    with pytest.raises(DomainError, match="待交餐"):
+    await post(c, "progress", 400, action="complete", **order(shop, 6))
+    await post(k, "progress", 403, action="complete_drinks", **order(shop, 6))
+    await post(k, "progress", 403, action="kitchen_fallback", **order(shop, 6))
+    await post(c, "progress", action="complete_drinks", **order(shop, 6))
+    mixed = (await state(c))["orders"][0]
+    assert [i["status"] for i in mixed["lines"]] == ["queued", "completed"]
+    assert (await state(k))["orders"][0]["status"] == "queued"
+    assert mixed["kitchen_ready_seq"] is None and not mixed["remake"].get("completed_at")
+    await post(c, "handover", 400, **order(shop, 7))
+    await post(k, "progress", action="complete", **order(shop, 7))
+    assert (await state(c))["orders"][0]["kitchen_ready_seq"] > seq
+    with pytest.raises(DomainError, match="待出餐"):
         shop.shift.count(uid(), {}, pending=0)
     await post(c, "handover", **order(shop, 9))
     record = (await records(k))["shifts"][0]["orders"][0]
@@ -758,12 +783,20 @@ async def test_drink_separation_and_remake_after_handover(shop, erp):
     await post(c, "remake", item_ids=ids[1:], reason="其他", detail="杯蓋破損", **order(shop, 10))
     assert not (await state(k))["orders"]
     await post(k, "progress", 400, action="complete", **order(shop, 11))
-    await post(c, "progress", action="complete", **order(shop, 11))
+    await post(c, "progress", action="complete_drinks", **order(shop, 11))
     await post(c, "handover", **order(shop, 13))
     record = (await records(k))["shifts"][0]["orders"][0]
     assert [r["item_ids"] for r in record["remakes"]] == [ids, ids[1:]]
     assert record["remakes"][1]["reason"] == "其他 · 杯蓋破損"
     assert [len(i["completions"]) for i in record["lines"]] == [2, 3]
+    assert [r["handed_at"] for r in record["remakes"]] == record["handovers"][1:]
+    assert all(r["at"] <= r["completed_at"] <= r["handed_at"] for r in record["remakes"])
+    await post(c, "remake", item_ids=ids, reason="漏做", **order(shop, 14))
+    await post(c, "progress", action="kitchen_fallback", **order(shop, 15))
+    mixed = (await state(c))["orders"][0]
+    assert [i["status"] for i in mixed["lines"]] == ["completed", "queued"]
+    assert mixed["kitchen_ready_seq"] is None
+    await post(c, "handover", 400, **order(shop, 16))
 
 
 async def test_remake_selection_replay_and_erp(shop, erp):
@@ -801,7 +834,7 @@ async def test_remake_selection_replay_and_erp(shop, erp):
     await post(c, "remake", 400, item_ids=[second], reason="漏做", **order(shop, 7))
     await post(k, "progress", action="complete", item_id=first, **order(shop, 7))
     await post(c, "handover", 400, **order(shop, 8))
-    with pytest.raises(DomainError, match="待交餐"):
+    with pytest.raises(DomainError, match="待出餐"):
         shop.shift.count(uid(), {}, pending=0)
     await post(k, "progress", action="complete", item_id=third, **order(shop, 8))
     await post(c, "handover", **order(shop, 10))
@@ -818,13 +851,20 @@ async def test_remake_selection_replay_and_erp(shop, erp):
         assert [len(i["completions"]) for i in record["lines"]] == [2, 1, 2]
     pack = erp.package.inspect_package(shop.shift.export())
     (snapshot,) = pack["data"]["order_snapshots"]
+    (completed,) = [
+        e["payload"] for e in pack["data"]["events"] if e["event_type"] == "remedy_completed"
+    ]
+    assert set(completed) == {"order_id", "remedy_id", "consumption_ids", "checked"}
+    assert completed["consumption_ids"] == [] and completed["checked"] is True
+    assert all(i["preparation_state"] == "queued" for i in snapshot["items"])
+    assert snapshot["handover_state"] == "handed_over"
     assert erp.package.normalize_order(pack, snapshot)["gross"] == 19500
 
 
 async def test_remake_rejects_refunding_and_cancelled_items(shop):
     c = shop.c
     await post(c, "payments", **shop.pay)
-    await post(c, "progress", action="complete", **order(shop, 2))
+    await post(c, "progress", action="kitchen_fallback", **order(shop, 2))
     first, second = [i["id"] for i in (await state(c))["orders"][0]["lines"]]
     refund = await post(
         c,
@@ -898,7 +938,7 @@ async def test_offline_conflict_approval_preserves_original(shop, erp, code):
     assert (await post(c, "payments", 409, **modified))["error"] == "IDEMPOTENCY_CONFLICT"
     await post(c, "payments/review", 409, **dict(review, original=modified))
     assert len((await state(c))["orders"]) == 1
-    await post(c, "progress", action="complete", **order(shop, 2))
+    await post(c, "progress", action="kitchen_fallback", **order(shop, 2))
     await post(c, "handover", **order(shop, 4))
     shop.shift.count(uid(), {10000: 2, 5000: 1}, pending=0)
     shop.shift.close(uid(), {}, pending=0)
@@ -926,7 +966,7 @@ async def test_archive_owner_only_stable_batch_and_signed_receipt(shop, database
     assert (await c.get(url)).status_code == 400
     assert (await c.get("/api/reports")).json() == []
     await post(c, "payments", **shop.pay)
-    await post(c, "progress", action="complete", **order(shop, 2))
+    await post(c, "progress", action="kitchen_fallback", **order(shop, 2))
     await post(c, "handover", **order(shop, 4))
     shop.shift.count(uid(), {10000: 2, 5000: 1}, pending=0)
     shop.shift.close(uid(), {}, pending=0)
@@ -946,7 +986,9 @@ async def test_archive_owner_only_stable_batch_and_signed_receipt(shop, database
     package = validate_package(first.content)
     m = package["manifest"]
     key = Ed25519PrivateKey.generate()
-    adapter = legacy.adapter(tmp_path / "receipt-adapter.db", key)
+    from pos_v2.test_erp.erp_adapter import ERPAdapter
+
+    adapter = ERPAdapter(tmp_path / "receipt-adapter.db", key)
     items = [
         {
             "sku_id": i["sku_id"],
@@ -987,3 +1029,243 @@ async def test_browser_assets_and_timestamp(shop):
     assert (await shop.c.get("/api/state")).headers["cache-control"] == "no-store"
     await post(shop.c, "payments", 400, **shop.pay, captured_at="2026-02-31T12:45:10Z")
     assert not (await state(shop.c))["orders"]
+
+
+@pytest.mark.parametrize("level", ["normal", "none", "less", "extra"])
+async def test_fixed_sauce_levels_roundtrip(shop, erp, level):
+    from copy import deepcopy
+
+    from pos_v2.ledger import contracts
+
+    for kind in ("command", "event"):
+        assert level in contracts().schemas[kind]["$defs"]["sauce"]["properties"]["level"]["enum"]
+    product = deepcopy(erp.product)
+    product.pop("effective_at")
+    product["variants"][0]["sauces"][0].update(allow_omit=False, allow_extra=False)
+    erp.service.save_menu(erp.admin, product)
+    c, k = shop.c, shop.k
+    receipt = await post(c, "menu", **erp.service.export_menu(erp.admin))
+    erp.service.menu_receipt(erp.admin, {"receipt": receipt})
+    p = (await state(c))["menu"][0]
+    sauce = p["sauces"][0]
+    assert not sauce["allow_omit"] and not sauce["allow_extra"]
+    line = dict(
+        shop.pay["lines"][0],
+        catalog_version_id=p["catalog_version_id"],
+        sauces={sauce["id"]: level},
+    )
+    pay = dict(shop.pay, lines=[line], expected_minor=6500)
+    await post(c, "payments", 422, **dict(pay, lines=[dict(line, sauces={sauce["id"]: "invalid"})]))
+    await post(c, "payments", 400, **dict(pay, lines=[dict(line, sauces={uid(): level})]))
+    await post(c, "payments", **pay)
+    kitchen = (await state(k))["orders"][0]
+    assert kitchen["lines"][0]["sauces"] == (
+        [] if level == "normal" else [{"name": sauce["name"], "level": level}]
+    )
+    await post(k, "progress", action="complete", **order(shop, 2))
+    await post(c, "handover", **order(shop, 3))
+    shop.shift.count(uid(), {10000: 1, 5000: 1, 1000: 1, 500: 1}, pending=0)
+    shop.shift.close(uid(), {10000: 1}, pending=0)
+    pack = erp.package.inspect_package(shop.shift.export())
+    snap = pack["data"]["order_snapshots"][0]
+    assert snap["items"][0]["sauces"][0]["level"] == level
+    assert snap["items"][0]["preparation_state"] == "queued"
+    assert snap["handover_state"] == "handed_over"
+    assert erp.package.normalize_order(pack, snap)["gross"] == 6500
+
+
+async def test_addon_version_totals_visibility_and_inventory_review(shop, erp):
+    c, k = shop.c, shop.k
+    choices = []
+    for name, price, n in [("加大腸", 2500, 2), ("加蚵仔", 3000, 1), ("加純羹湯", 3000, 1)]:
+        a = {
+            "name": name,
+            "unit_price_minor": price,
+            "addon_id": uid(),
+            "version_id": uid(),
+            "active": True,
+        }
+        await post(c, "addons", **a)
+        choices.append({"addon_id": a["addon_id"], "version_id": a["version_id"], "count": n})
+    await post(c, "addons", **dict(a, active=False, version_id=uid()))
+    own = await state(c)
+    assert len(own["addons"]) == 2 and own["inactive_addons"][0]["name"] == "加純羹湯"
+    assert not {"addons", "inactive_addons"}.intersection(await state(k))
+    pay = dict(shop.pay, lines=[dict(shop.pay["lines"][0], addons=choices)], expected_minor=17500)
+    await post(c, "payments", 400, **pay)
+    choices[-1]["version_id"] = uid()
+    await post(c, "addons", **dict(a, version_id=choices[-1]["version_id"]))
+    await post(c, "payments", 400, **dict(pay, expected_minor=6500))
+    await post(c, "payments", **pay)
+    await post(c, "addons", **dict(a, unit_price_minor=3500, version_id=uid()))
+    assert (await state(k))["orders"][0]["lines"][0]["addons"][0] == {"name": "加大腸", "count": 2}
+    await post(k, "progress", action="complete", **order(shop, 2))
+    await post(c, "handover", **order(shop, 3))
+    shop.shift.count(uid(), {10000: 2, 5000: 1, 1000: 2, 500: 1}, pending=0)
+    shop.shift.close(uid(), {}, pending=0)
+    pack = erp.package.inspect_package(shop.shift.export())
+    snap = pack["data"]["order_snapshots"][0]
+    assert snap["due_minor"] == snap["items"][0]["due_minor"] == 17500
+    assert snap["items"][0]["addons"][-1]["unit_price_minor"] == 3000
+    with pytest.raises(ValueError, match="加料"):
+        erp.package.normalize_order(pack, snap)
+
+
+@pytest.mark.parametrize("amount,delta", [(8, -1000), (10, 1000)])
+async def test_report_approved_cash_breakdown(shop, amount, delta):
+    shop.shift.count(uid(), {1000: amount, 500: 2}, pending=0)
+    shop.shift.approve(uid(), "重新核對抽屜", OWNER)
+    shop.shift.close(uid(), {1000: 4, 500: 1}, pending=0, exception=True, password=OWNER)
+    (report,) = (await shop.c.get("/api/reports")).json()
+    assert report["opening_minor"] == report["expected_minor"] == 10000
+    assert report["difference_minor"] == delta and report["difference_reason"] == "重新核對抽屜"
+    assert report["retained_minor"] == 4500
+    assert report["withdrawn_minor"] == report["actual_minor"] - 4500 == 5500 + delta
+    assert [r["count"] for r in report["denominations"]] == [2, amount]
+    assert [r["count"] for r in report["retained"]] == [1, 4]
+
+
+async def test_legacy_remake_reason_replays_without_enabling_new_requests(shop, monkeypatch):
+    from pos_v2 import realtime
+
+    c, k = shop.c, shop.k
+    await post(c, "payments", **shop.pay)
+    await post(k, "progress", action="complete", **order(shop, 2))
+    first = (await state(c))["orders"][0]["lines"][0]["id"]
+    await post(c, "remake", reason="漏做", item_ids=[first], **order(shop, 4))
+    original = realtime.read_events
+
+    def historical(*args):
+        rows = original(*args)
+        for e in rows:
+            if e["event_type"] == "remedy_created":
+                e["payload"]["reason"] = "餐點打翻"
+        return rows
+
+    monkeypatch.setattr(realtime, "read_events", historical)
+    assert (await state(k))["orders"][0]["remake_reason"] == "餐點打翻"
+    record = (await records(c))["shifts"][0]["orders"][0]
+    assert record["remakes"][0]["reason"] == "餐點打翻"
+
+
+@pytest.mark.parametrize(
+    ("cash", "bank"), [(100, 100), (50, 150), (150, 100), (100, 200), (100, 150)]
+)
+async def test_bank_closing_independent_balances_and_erp(shop, erp, cash, bank):
+    import base64
+    import csv
+    import io
+
+    from pos_v2.exchange import validate_package
+
+    # Two separate bank deposits, drawer contains only the opening float.
+    for line, amount in zip(shop.pay["lines"], (6500, 8500), strict=True):
+        oid = uid()
+        shop.shift.pay(uid(), oid, [line["sku_id"]], bank_suffix="00123")
+        shop.shift.check_bank(oid, "00123", amount)
+        shop.shift.complete(uid(), oid)
+        shop.shift.handover(uid(), oid)
+    c, k = shop.c, shop.k
+    assert "bank_reconciliation" not in await state(k)
+    before = (await state(c))["bank_reconciliation"]
+    assert before["transfer_count"] == 2 and before["expected_minor"] == 15000
+    assert before["actual_minor"] is None
+    bank_cmd = {"command_id": uid(), "shift_id": shop.sid, "actual_minor": bank * 100}
+    await post(c, "shifts/bank", 400, **bank_cmd)
+    count = shop.shift.count(uid(), {1000: cash // 10}, pending=0)
+    close = {
+        "command_id": uid(),
+        "shift_id": shop.sid,
+        "count_id": count["count_id"],
+        "counts": {},
+        "pending": 0,
+    }
+    assert (await post(c, "shifts/close", 400, **close))["error"] == "BANK_CHECK_REQUIRED"
+    await post(k, "shifts/bank", 403, **bank_cmd)
+    if bank != 150:
+        await post(c, "shifts/bank", 400, **bank_cmd)
+        bank_cmd.update(reason="銀行明細已核對")
+        await post(c, "shifts/bank", 403, **bank_cmd, password="wrong")
+        bank_cmd["password"] = OWNER
+    result = await post(c, "shifts/bank", **bank_cmd)
+    assert await post(c, "shifts/bank", **bank_cmd) == result
+    assert result["difference_minor"] == (bank - 150) * 100
+    assert result["expected_minor"] == 15000
+    assert (await post(c, "shifts/close", 400, **close))["error"] == "BANK_CHECK_CHANGED"
+    close["bank_check_id"] = result["check_id"]
+    if cash != 100 or bank != 150:
+        assert (await post(c, "shifts/close", 400, **close))["error"] == "CLOSURE_STATUS_MISMATCH"
+        close.update(exception=True, password=OWNER)
+    if cash != 100:
+        assert (await post(c, "shifts/close", 400, **close))["error"] == "APPROVAL_REQUIRED"
+        shop.shift.approve(uid(), "現金已覆核", OWNER)
+    closing = await post(c, "shifts/close", **close)
+    assert closing["bank_reconciliation"] == result
+    assert closing["difference_minor"] == (cash - 100) * 100
+    reasons = {x["kind"]: x["reason"] for x in closing["exceptions"]}
+    assert reasons == {
+        **({"cash_difference": "現金已覆核"} if cash != 100 else {}),
+        **({"bank_difference": "銀行明細已核對"} if bank != 150 else {}),
+    }
+    assert closing["status"] == ("exception" if reasons else "normal")
+    (report,) = (await c.get("/api/reports")).json()
+    assert report["bank_reconciliation"] == result
+    assert report["cash"] == 0 and report["bank"] == report["revenue"] == 15000
+    raw = shop.shift.export()
+    package = validate_package(raw)
+    events = package["data"]["events"]
+    assert [e["payload"]["bank_reconciliation"] for e in events[-2:]] == [result, result]
+    assert [e["event_type"] for e in events[-2:]] == ["shift_closed", "closing_recorded"]
+    assert sum(e["event_type"] == "bank_reconciled" for e in events) == 1
+    rows = list(
+        csv.DictReader(io.StringIO(package["files"]["cash_and_closings.csv"].decode("utf-8-sig")))
+    )
+    assert rows[0]["bank_actual_yuan"] == f"{bank}.00"
+    assert rows[0]["bank_difference_yuan"] == f"{bank - 150}.00"
+    assert rows[0]["difference_yuan"] == f"{cash - 100}.00"
+    assert rows[0]["bank_difference_reason"] == reasons.get("bank_difference", "")
+    assert (
+        json.loads(package["files"]["reconciliation.json"])["closings"][0]["bank_reconciliation"]
+        == result
+    )
+    inspected = erp.package.inspect_package(raw)
+    assert inspected["closings"][0]["bank_reconciliation"] == result
+    if reasons:
+        with pytest.raises(ValueError, match="正常關帳"):
+            erp.package.normalize_order(inspected, inspected["data"]["order_snapshots"][0])
+    else:
+        assert (
+            sum(
+                erp.package.normalize_order(inspected, o)["gross"]
+                for o in inspected["data"]["order_snapshots"]
+            )
+            == 15000
+        )
+    content = base64.b64encode(raw).decode()
+
+    def send(**body):
+        return erp.service.import_pos_package(erp.admin, {"content": content, **body})
+
+    send(action="register", confirmed=True, environment="test", reason="測試來源")
+    preview = send()
+    assert preview["closings"] == inspected["closings"]
+    saved = send(action="commit", confirmed=True, token=preview["token"])
+    assert saved["closings"] == erp.service.pos_import_status(erp.admin)["batches"][0]["closings"]
+    if reasons:
+        assert all(row["state"] == "pending" for row in saved["rows"])
+
+
+async def test_bank_revision_cannot_use_stale_approval(shop):
+    shop.shift.count(uid(), {10000: 1}, pending=0)
+    first = shop.shift.reconcile_bank(uid(), 5000, reason="無轉帳但有額外入帳", password=OWNER)
+    with pytest.raises(DomainError, match="BANK_CHECK_CHANGED"):
+        shop.shift.reconcile_bank(uid(), 0)
+    with pytest.raises(DomainError, match="OWNER_CONFIRMATION_FAILED"):
+        shop.shift.reconcile_bank(uid(), 0, previous_id=first["check_id"])
+    second = shop.shift.reconcile_bank(uid(), 0, previous_id=first["check_id"], password=OWNER)
+    with pytest.raises(DomainError, match="BANK_CHECK_CHANGED"):
+        shop.shift.close(uid(), {}, pending=0, bank_check_id=first["check_id"])
+    assert (
+        shop.shift.close(uid(), {}, pending=0, bank_check_id=second["check_id"])["status"]
+        == "normal"
+    )

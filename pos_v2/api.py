@@ -58,6 +58,7 @@ def create_app(path: Path, origin: str, *, erp_trust=None) -> FastAPI:
                 "/api/refunds/approve",
                 "/api/payments/review",
                 "/api/shifts/approve",
+                "/api/shifts/bank",
                 "/api/shifts/close",
             ) or request.url.path.startswith("/api/accounts/"):
                 # One host process for this store. Bound the PBKDF work, including in-flight requests.

@@ -62,8 +62,8 @@ def menu():
                                 sauce,
                                 quantity=None,
                                 confirmed=False,
-                                allow_omit=True,
-                                allow_extra=True,
+                                allow_omit=False,
+                                allow_extra=False,
                             )
                         ],
                         "route": "cashier_drink" if category == "飲品" else "kitchen",
@@ -129,11 +129,12 @@ def remake_scenario(c, k, folder):
     button(k, "接單").click()
     button(k, "開始製作").click()
     button(k, "全部完成").click()
-    button(c, "可交餐 1").click()
-    button(c, "確認交餐").click()
+    button(c, "可出餐 1").click()
+    button(c, "確認出餐").click()
     button(c, "出餐記錄").click()
     assert "營業淨額 $345" in c.locator(".record-summary").inner_text()
     button(c, "補做").tap()
+    assert c.locator(".reasons label").all_text_contents() == ["漏做", "製作錯誤", "其他"]
     assert not c.locator(".remake-options input:checked").count()
     button(c, "返回").tap()
     button(c, "補做").tap()
@@ -167,16 +168,17 @@ def remake_scenario(c, k, folder):
     button(k, "開始製作").tap()
     button(k, "完成").tap()
     k.locator('.ticket [data-action="finish"]').nth(1).wait_for(state="hidden")
-    assert not button(c, "確認交餐").count()
+    assert not button(c, "確認出餐").count()
     button(k, "全部完成").tap()
-    button(c, "確認交餐").tap()
-    button(c, "確認交餐").wait_for(state="hidden")
+    button(c, "確認出餐").tap()
+    button(c, "確認出餐").wait_for(state="hidden")
     button(k, "出餐記錄").tap()
     for page in (c, k):
         page.locator("#record-kind").select_option("remake")
         page.locator(".remake-entry").filter(has_text="補做完成").wait_for()
         assert page.locator(".record").count() == 1
         entry = page.locator(".remake-entry").inner_text()
+        assert all(x in entry for x in ("發起補做時間", "補做完成時間", "已完成", "補做後出餐時間"))
         assert "1. 大腸麵線" in entry and "3. 大腸麵線" in entry and "2. 大腸麵線" not in entry
         assert "製作錯誤 · 誤加辣醬" in entry and "辣醬不加 · 外帶" in entry
         assert "營業淨額 $345" in page.locator(".record-summary").inner_text()
@@ -185,6 +187,198 @@ def remake_scenario(c, k, folder):
     print(
         "PASS selective remake, original customization, kitchen routing, both histories and totals"
     )
+
+
+def field_scenario(c, k, folder):
+    button(k, "返回進行中").click()
+    button(c, "菜單").click()
+    for name, price in (("加大腸", "25"), ("加蚵仔", "30"), ("加純羹湯", "30")):
+        button(c, "＋ 新增加料").tap()
+        c.locator("[name=name]").fill(name)
+        c.locator("[name=price]").fill(price)
+        button(c, "儲存").tap()
+        c.locator("dialog").wait_for(state="hidden")
+    addon = c.locator(".addon").filter(has_text="加蚵仔")
+    addon.get_by_role("button", name="編輯").tap()
+    c.locator("[name=price]").fill("31")
+    button(c, "儲存").tap()
+    addon.filter(has_text="$31").wait_for()
+    addon.get_by_role("button", name="編輯").tap()
+    c.locator("[name=price]").fill("30")
+    button(c, "儲存").tap()
+    addon.filter(has_text="$30").wait_for()
+    for verb in ("停用", "啟用"):
+        addon.get_by_role("button", name=verb, exact=True).tap()
+        button(c, "確認" + verb).tap()
+        c.locator("dialog").wait_for(state="hidden")
+    button(c, "點餐").tap()
+    c.locator(".product").first.click()
+    button(c, "客製").tap()
+    assert c.locator("#fields select option").all_text_contents() == [
+        "正常",
+        "不加",
+        "少量",
+        "加量",
+    ]
+    c.locator("#fields select").select_option("less")
+    c.locator(".addon-choice").filter(has_text="加大腸").locator("input[type=checkbox]").check()
+    count = c.get_by_label("加大腸數量")
+    assert count.input_value() == "1"
+    count.fill("2")
+    c.locator("dialog h2").click()
+    c.screenshot(path=folder / "addons.png")
+    button(c, "儲存").click()
+    button(c, "紅茶 單杯 $20").click()
+    button(c, "收款").click()
+    cash = c.locator("[name=cash]")
+    assert cash.input_value() == "135"
+    cash.fill("95")
+    change = c.locator("#change")
+    assert change.inner_text() == "尚差 $40"
+    assert change.evaluate("el=>getComputedStyle(el).color") == "rgb(173, 54, 36)"
+    assert button(c, "確認收款").is_disabled()
+    c.screenshot(path=folder / "short.png")
+    cash.fill("135")
+    button(c, "確認收款").click()
+    button(c, "出餐進度").click()
+    button(c, "飲品完成").wait_for()
+    c.evaluate("""() => {
+        window.readyAlerts = []
+        window.tones = 0
+        const el = document.querySelector('#notice')
+        new MutationObserver(() => {
+          if(el.textContent.endsWith('餐點已完成')) readyAlerts.push(el.textContent)
+        }).observe(el,{childList:true})
+        const create = AudioContext.prototype.createOscillator
+        AudioContext.prototype.createOscillator = function() { window.tones++; return create.call(this) }
+    }""")
+
+    def finish_food(n):
+        button(k, "接單").click()
+        button(k, "開始製作").click()
+        button(k, "全部完成").wait_for()
+        text = k.locator(".ticket").inner_text()
+        assert "辣醬少量" in text and "加大腸 × 2" in text
+        if n == 2:
+            c.context.set_offline(True)
+            c.locator("#tools").filter(has_text="離線").wait_for()
+        button(k, "全部完成").click()
+        if n == 2:
+            k.locator(".ticket .status").filter(has_text="可出餐").wait_for()
+            c.context.set_offline(False)
+        c.wait_for_function("n => readyAlerts.length === n", arg=n)
+        assert c.evaluate("tones") == 2 * n
+
+    finish_food(1)
+    assert button(c, "飲品完成").is_visible() and not button(c, "確認出餐").count()
+    assert c.locator(".ticket .status").inner_text() == "待製作飲品"
+    c.screenshot(path=folder / "food-ready.png")
+    c.evaluate("window.dispatchEvent(new Event('online'))")
+    button(c, "飲品完成").tap()
+    button(c, "確認出餐").wait_for()
+    assert c.evaluate("readyAlerts.length") == 1
+    button(c, "補做").tap()
+    for item in c.locator("input[name=items]").all():
+        item.check()
+    c.get_by_text("漏做", exact=True).tap()
+    button(c, "確認補做").tap()
+    button(c, "飲品完成").tap()
+    button(c, "飲品完成").wait_for(state="hidden")
+    assert not button(c, "確認出餐").count()
+    revision = c.locator(".ticket").get_attribute("data-revision")
+    k.locator(f'.ticket[data-revision="{revision}"]').wait_for()
+    assert k.locator(".ticket .status").inner_text() == "待接單"
+    finish_food(2)
+    button(c, "確認出餐").tap()
+    button(c, "出餐記錄").tap()
+    entry = c.locator(".record").filter(has_text="加大腸").first.inner_text()
+    assert "辣醬少量" in entry and "加大腸 × 2" in entry and "$135" in entry
+    button(c, "點餐").tap()
+    button(c, "紅茶 單杯 $20").tap()
+    button(c, "收款").tap()
+    button(c, "確認收款").tap()
+    button(c, "出餐進度").tap()
+    button(c, "飲品完成").wait_for()
+    assert not button(c, "廚房離線代完成").count()
+    button(c, "飲品完成").tap()
+    button(c, "確認出餐").tap()
+    button(c, "確認出餐").wait_for(state="hidden")
+    assert c.evaluate("[readyAlerts.length,tones]") == [2, 4]
+    # An already known price change should be caught before collecting cash.
+    button(c, "點餐").tap()
+    c.locator(".product").first.click()
+    button(c, "客製").tap()
+    c.get_by_label("加蚵仔數量").fill("1")
+    button(c, "儲存").tap()
+    button(c, "菜單").tap()
+    addon.get_by_role("button", name="停用").tap()
+    button(c, "確認停用").tap()
+    button(c, "點餐").tap()
+    button(c, "收款").tap()
+    c.locator("#notice").filter(has_text="加料已變更").wait_for()
+    assert not c.locator("dialog").is_visible()
+    assert c.locator(".cart").filter(has_text="加蚵仔 × 1").is_visible()
+    print(
+        "PASS fixed sauces, paid addons, cash shortage, station isolation, sound and remake alerts"
+    )
+
+
+def offset_closing(c, folder):
+    button(c, "移除").tap()
+    c.locator(".product").first.click()
+    button(c, "收款").click()
+    c.locator("select[name=method]").select_option("bank")
+    c.locator("input[name=suffix]").fill("01234")
+    c.locator("input[name=observed]").check()
+    button(c, "確認收款").click()
+    button(c, "出餐進度").click()
+    button(c, "核對轉帳").click()
+    c.locator("input[name=suffix]").fill("01234")
+    c.locator("input[name=amount]").fill("65")
+    button(c, "確認相符").click()
+    button(c, "廚房離線代完成").tap()
+    button(c, "確認代完成").tap()
+    button(c, "確認出餐").tap()
+    button(c, "關帳").tap()
+    button(c, "開始盤點").tap()
+    c.locator('[name="100"]').fill("4")
+    c.locator('[name="10"]').fill("2")
+    button(c, "確認送出").click()
+    c.get_by_text("現金溢收 $50", exact=True).wait_for()
+    button(c, "查核並核准差額").tap()
+    c.locator("[name=reason]").fill("抽屜多出五十元")
+    enter_password(c, "test-owner-password")
+    button(c, "核准差額").tap()
+    c.get_by_text("現金差額已核准").wait_for()
+    assert not button(c, "例外關帳").count()
+    button(c, "輸入銀行實際入帳金額").tap()
+    c.locator("[name=actual]").fill("15")
+    c.get_by_text("銀行短少 $50", exact=True).wait_for()
+    c.locator("[name=reason]").fill("銀行少入五十元")
+    enter_password(c, "test-owner-password")
+    button(c, "核准銀行差額").tap()
+    button(c, "例外關帳").wait_for()
+    assert not button(c, "正常關帳").count()
+    c.screenshot(path=folder / "bank-approved.png", full_page=True)
+    button(c, "例外關帳").tap()
+    enter_password(c, "test-owner-password")
+    button(c, "確認例外關帳").tap()
+    button(c, "輸入開班現金").wait_for()
+    button(c, "報表").tap()
+    report = c.locator(".shift-report").first
+    report.locator("summary").click()
+    for text in (
+        "例外關帳",
+        "現金溢收 $50",
+        "銀行短少 $50",
+        "抽屜多出五十元",
+        "銀行少入五十元",
+        "銀行實際入帳 $15",
+        "應入帳總額 $65",
+    ):
+        assert text in report.inner_text()
+    c.screenshot(path=folder / "bank-report.png", full_page=True)
+    print("PASS equal opposite discrepancies require both approvals and exception close")
 
 
 def scenario(browser, url, folder):
@@ -350,8 +544,8 @@ def scenario(browser, url, folder):
         button(k, "全部完成").wait_for()
         k.screenshot(path=folder / "kitchen.png")
         button(k, "全部完成").click()
-        button(c, "可交餐 1").click()
-        button(c, "確認交餐").click()
+        button(c, "可出餐 1").click()
+        button(c, "確認出餐").click()
         button(c, "點餐").click()
         k.context.set_offline(True)
         c.locator(".product").first.click()
@@ -361,9 +555,16 @@ def scenario(browser, url, folder):
         c.locator("input[name=observed]").check()
         button(c, "確認收款").click()
         button(c, "出餐進度").click()
-        button(c, "代完成全部").click()
-        button(c, "確認交餐").click()
-        button(c, "核對轉帳").click()
+        assert not button(c, "飲品完成").count()
+        button(c, "廚房離線代完成").click()
+        c.get_by_text("僅限廚房平板斷線", exact=False).wait_for()
+        c.screenshot(path=folder / "fallback.png")
+        button(c, "返回").click()
+        assert not button(c, "確認出餐").count()
+        button(c, "廚房離線代完成").click()
+        button(c, "確認代完成").click()
+        button(c, "確認出餐").click()
+        c.locator(".ticket.handed").get_by_role("button", name="核對轉帳", exact=True).click()
         c.locator("input[name=suffix]").fill("01234")
         c.locator("input[name=amount]").fill("65")
         button(c, "確認相符").click()
@@ -392,12 +593,37 @@ def scenario(browser, url, folder):
         c.locator(".record-summary").wait_for()
         button(c, "關帳").click()
         button(c, "開始盤點").click()
+        c.locator('[name="100"]').fill("2")
         button(c, "確認送出").click()
+        c.get_by_text("現金溢收 $35", exact=True).wait_for()
+        assert not button(c, "例外關帳").count()
+        button(c, "輸入銀行實際入帳金額").tap()
+        c.locator("[name=actual]").fill("30")
+        c.get_by_text("銀行短少 $35", exact=True).wait_for()
+        c.locator("input[name=reason]").fill("核對後少入帳")
+        enter_password(c, "test-owner-password")
+        button(c, "核准銀行差額").tap()
+        c.locator("dialog").wait_for(state="hidden")
+        assert not button(c, "例外關帳").count()
+        c.screenshot(path=folder / "bank-independent.png", full_page=True)
+        button(c, "重新核對銀行入帳").click()
+        c.locator("[name=actual]").fill("65")
+        enter_password(c, "test-owner-password")
+        button(c, "確認入帳相符").tap()
+        c.locator("dialog").wait_for(state="hidden")
+        c.get_by_role("main").get_by_text("銀行相符", exact=True).wait_for()
         button(c, "重新覆點（限一次）").click()
         for amount in ("100", "50", "10", "5"):
             c.locator(f'[name="{amount}"]').fill("1")
         button(c, "確認送出").click()
         button(c, "正常關帳").click()
+        c.locator('[name="100"]').fill("2")
+        assert "不可超過實盤數量" in c.locator("#subtotal").inner_text()
+        c.locator('[name="100"]').fill("1")
+        assert c.locator('[data-withdraw="100"]').inner_text() == "0"
+        assert c.locator('[data-withdraw="50"]').inner_text() == "1"
+        assert "總應取出金額 $65" in c.locator("#subtotal").inner_text()
+        c.screenshot(path=folder / "withdraw.png")
         button(c, "確認關帳").click()
         button(c, "輸入開班現金").wait_for()
         button(c, "出餐進度").click()
@@ -452,6 +678,9 @@ def scenario(browser, url, folder):
         c.locator(".record").nth(2).wait_for()
         print("PASS records by day, shift, search, refunds, roles and live updates")
         remake_scenario(c, k, folder)
+        field_scenario(c, k, folder)
+        k.context.set_offline(True)
+        offset_closing(c, folder)
         assert not errors, errors
         print(
             "PASS: two HTTPS sessions, cashier, kitchen, SSE, offline fallback, bank, recount and close"

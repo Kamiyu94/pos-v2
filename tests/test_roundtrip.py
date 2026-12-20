@@ -114,7 +114,7 @@ def test_erp_roundtrip(database, erp, terminals, exception, legacy, monkeypatch,
     with pytest.raises(DomainError, match="ORDER_NOT_READY"):
         cashier.handover(uid(), order)
     kitchen.complete(uid(), order)
-    with pytest.raises(DomainError, match="待交餐"):
+    with pytest.raises(DomainError, match="待出餐"):
         cashier.count(uid(), {}, pending=0)
     cashier.handover(uid(), order)
     for pending in (None, True, 1):
@@ -166,6 +166,9 @@ def test_erp_roundtrip(database, erp, terminals, exception, legacy, monkeypatch,
     pack = erp.package.inspect_package(raw)
     checked = check_layout(raw, legacy, monkeypatch)
     check_adapter(raw, checked, legacy.adapter, tmp_path, legacy)
+    old = erp.package.inspect_package(legacy.last_package[0])
+    assert old["closings"][0]["bank_reconciliation"] is None
+    assert old["closings"][0]["difference_minor"] == closing["difference_minor"]
     assert checked["manifest_sha256"] == pack["digest"]
     manifest = pack["manifest"]
     assert manifest["coverage"]["complete"] is True and manifest["coverage"]["unresolved_ids"] == []

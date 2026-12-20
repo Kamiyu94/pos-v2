@@ -6,12 +6,13 @@ from .db import connection, now, uid
 from .ledger import read_events
 
 
-def addons(db):
+def addons(db, *, include_inactive=False):
     return {
         r["addon_id"]: dict(r)
         for r in db.execute(
-            "SELECT * FROM addons WHERE seq IN (SELECT max(seq) FROM addons GROUP BY addon_id) AND active=1"
+            "SELECT * FROM addons WHERE seq IN (SELECT max(seq) FROM addons GROUP BY addon_id) ORDER BY seq"
         )
+        if include_inactive or r["active"]
     }
 
 
@@ -25,11 +26,7 @@ def customize(db, shift_id, item, product, spec, *, historical=False):
     for s in item["sauces"]:
         k = s["sauce_id"]
         level = levels.get(k, "normal")
-        if (
-            level not in ("normal", "none", "extra")
-            or (level == "none" and not allowed[k]["allow_omit"])
-            or (level == "extra" and not allowed[k]["allow_extra"])
-        ):
+        if level not in ("normal", "none", "less", "extra"):
             raise DomainError("SAUCE_INVALID")
         s["level"] = level
         if level != "normal":
@@ -58,6 +55,14 @@ def customize(db, shift_id, item, product, spec, *, historical=False):
     item["note"] = spec["note"]
 
 
+def preparation_status(states):
+    if states == {"completed"}:
+        return "ready"
+    if "started" in states or "completed" in states:
+        return "started"
+    return "accepted" if "accepted" in states else "queued"
+
+
 def project(events):
     orders = {}
     for e in events:
@@ -77,6 +82,11 @@ def project(events):
                 "refund": None,
                 "remedy": None,
                 "remake_items": set(),
+                "remakes": [],
+                "kitchen_pending": {
+                    i["item_instance_id"] for i in order["items"] if i["route"] == "kitchen"
+                },
+                "kitchen_ready_seq": None,
             }
         if oid not in orders:
             continue
@@ -89,11 +99,18 @@ def project(events):
                 row["items"][key] = "accepted"
         elif kind in ("item_started", "drink_ready", "item_completed"):
             row["items"][p["item_id"]] = "started" if kind == "item_started" else "completed"
+            if kind == "item_completed":
+                row["kitchen_pending"].discard(p["item_id"])
+                if not row["kitchen_pending"] and e["device_id"] != events[0]["device_id"]:
+                    row["kitchen_ready_seq"] = e["event_seq"]
         elif kind == "order_handed_over":
+            if row["remake_items"]:
+                row["remakes"][-1]["handed_at"] = e["occurred_at"]
             row["handed"] = True
             row["remake_items"].clear()
         elif kind == "refund_approved":
             row["cancelled"].update(p["item_ids"])
+            row["kitchen_pending"].difference_update(p["item_ids"])
             row["refund"] = p
         elif kind == "refund_delivered":
             row["delivered"] += p["movement"]["amount_minor"]
@@ -103,9 +120,23 @@ def project(events):
             row["remedy"] = p
             # Keep the ticket scoped to this batch until its physical handover.
             row["remake_items"] = set(p["item_ids"])
+            row["remakes"].append(
+                {
+                    "at": e["occurred_at"],
+                    "reason": p["reason"],
+                    "item_ids": p["item_ids"],
+                }
+            )
+            kitchen = {
+                i["item_instance_id"] for i in row["order"]["items"] if i["route"] == "kitchen"
+            }
+            if pending := kitchen & row["remake_items"]:
+                row["kitchen_pending"].update(pending)
+                row["kitchen_ready_seq"] = None
             for key in p["item_ids"]:
                 row["items"][key] = "queued"
         elif kind == "remedy_completed":
+            row["remakes"][-1]["completed_at"] = e["occurred_at"]
             row["remedy"] = None
     for row in orders.values():
         active = set(row["items"]) - row["cancelled"]
@@ -116,14 +147,8 @@ def project(events):
             status = "cancelled"
         elif row["handed"] and not row["remedy"]:
             status = "handed"
-        elif states == {"completed"}:
-            status = "ready"
-        elif "started" in states or "completed" in states:
-            status = "started"
-        elif "accepted" in states:
-            status = "accepted"
         else:
-            status = "queued"
+            status = preparation_status(states)
         row["status"] = status
     return orders
 
@@ -203,7 +228,7 @@ def unchecked(db, events):
 
 class OrderActions:
     def progress(self, command_id, order_id, action, *, revision=None, item_id=None):
-        if action not in ("accept", "start", "complete"):
+        if action not in ("accept", "start", "complete", "complete_drinks", "kitchen_fallback"):
             raise DomainError("ACTION_INVALID")
 
         def run(db, history, emit, actor, date):
@@ -214,13 +239,16 @@ class OrderActions:
                 self.device == history[0]["device_id"]
                 and current(db, self.token)["username"] == "owner"
             )
+            route = "cashier_drink" if action == "complete_drinks" else "kitchen"
+            if action in ("complete_drinks", "kitchen_fallback") and not cashier:
+                raise DomainError("OWNER_REQUIRED")
             selected = []
             for i in row["order"]["items"]:
                 k = i["item_instance_id"]
                 state = row["items"][k]
                 if (item_id and k != item_id) or k in row["cancelled"] or state == "completed":
                     continue
-                if i["route"] == "cashier_drink" and not cashier:
+                if i["route"] != route:
                     continue
                 if (
                     action == "accept"
@@ -257,7 +285,7 @@ class OrderActions:
                     kind = "item_completed" if i["route"] == "kitchen" else "drink_ready"
                     emit(kind, dict(payload, checked=True), entity=order_id)
             if (
-                action == "complete"
+                action in ("complete", "complete_drinks", "kitchen_fallback")
                 and row["remedy"]
                 and set(row["remedy"]["item_ids"])
                 <= set(keys) | {k for k, s in row["items"].items() if s == "completed"}
@@ -298,7 +326,7 @@ class OrderActions:
                 row["status"] not in ("handed", "ready")
                 or row["refund"]
                 or row["remedy"]
-                or not reason.strip()
+                or reason.partition(" · ")[0] not in ("漏做", "製作錯誤", "其他")
             ):
                 raise DomainError("ORDER_UNAVAILABLE")
             selected = set(item_ids)

@@ -91,7 +91,7 @@
     "closing_snapshots": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/closing"
+        "$ref": "urn:peiding:pos:event:1.0#/$defs/closing"
       },
       "maxItems": 366
     }
