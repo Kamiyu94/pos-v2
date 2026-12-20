@@ -6,57 +6,207 @@
 <title>ERP 0.22.2 × POS 0.4.5 TEST｜沛鼎門市更新與實機驗收</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;color:#193c37;background:#faf7ee;font:17px/1.7 system-ui,"Microsoft JhengHei",sans-serif;overflow-wrap:anywhere}
-main,header,footer{width:min(1030px,92%);margin:auto}
-header,footer,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-header,footer{padding:21px 0}
-a{color:#096353;text-underline-offset:4px;font-weight:650}
-nav a{padding:8px}
-h1,h2,h3,p{margin:0 0 10px}
-h1{font-size:clamp(30px,5vw,49px);line-height:1.25;letter-spacing:.03em}
-h2{line-height:1.4;font-size:1.54rem;margin-top:34px}
-h3{font-size:1.25rem}
-.hero,article,details,.bar{border:1px solid #d4ded3;background:white;border-radius:18px;padding:clamp(16px,3vw,28px)}
-.hero{background:#103e37;color:white;padding:clamp(22px,5vw,48px);border:none}
-.hero p:first-child, .hero a{color:#ffdb8b}
-.hero p:first-child{font-weight:700;letter-spacing:.08em}
-.hero a{display:inline-block;margin:8px 22px 0 0}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
-.tag{display:inline-block;background:#ddf2e6;padding:3px 12px;border-radius:10px;font-weight:700;margin-bottom:12px}
-.warn{background:#ffedc1;color:#693712}
+body{margin:0;font:17px/1.55 "PingFang TC","Microsoft JhengHei",system-ui,sans-serif;--link:#1249aa;--paper:#f0f3f8;--card:#fff;--ink:#101f36;--dim:#50607a;--line:#ccd5e1;--go:#104cbc;--nav:#101e36;--head:#123fa4;--blue:#225bd5;--red:#db383a;--gold:#ffc533;color:var(--ink);background:var(--paper)}
+body[data-theme="B"]{color-scheme:dark;--link:#91baff;--ink:#f1f6ff;--dim:#b1c3dc;--paper:#08101f;--card:#111f36;--line:#324964;--go:#2661cd;--head:#15294a;--blue:#1947a8;--nav:#060e1a}
+button,a{color:inherit;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
+button{border:0;background:none;padding:10px 17px;min-height:46px}
+button:focus-visible,a:focus-visible{outline:3px solid #f0980a;outline-offset:2px}
+.wrap{width:min(1060px,90%);margin:auto}
+nav{background:var(--nav);color:white}
+nav .wrap, .brand, .links,.section,.line,footer{display:flex;align-items:center;justify-content:space-between}
+nav .wrap{min-height:76px}
+.brand{gap:11px;font:900 21px Arial,sans-serif;letter-spacing:2px}
+.brand svg{width:42px}
+.brand small{font:600 13px system-ui;letter-spacing:.13em;opacity:.78;border-left:1px solid #8695a9;padding-left:12px}
+.links{gap:27px;font-size:15px}
+.links a:hover{text-decoration:underline}
+main{padding:32px 0}
+.banner{background:var(--head);position:relative;overflow:hidden;color:white;padding:42px 4.6%;isolation:isolate;clip-path:polygon(0 0,100% 0,100% calc(100% - 30px),calc(100% - 30px) 100%,0 100%)}
+.graph{position:absolute;right:0;top:0;width:49%;height:100%;z-index:-1}
+.mono{font:700 13px ui-monospace,Menlo,monospace;letter-spacing:.1em}
+.phase{display:flex;align-items:center;gap:13px}
+.test{background:var(--gold);color:#152039;padding:5px 9px;font:900 13px Arial;letter-spacing:1px}
+h1{font-size:clamp(32px,4.3vw,55px);letter-spacing:.01em;line-height:1.18;margin:22px 0 15px}
+.banner p{margin:0;font-size:18px;font-weight:500}
+.section{margin:36px 0 16px;gap:8px}
+h2{margin:0 0 18px;font-size:24px;border-left:6px solid var(--go);padding-left:14px;line-height:1.2}
+.section span,.dim,footer{color:var(--dim);font-size:15px}
+.line{gap:22px;padding:24px 30px;background:var(--card);border-bottom:1px solid var(--line)}
+.line b{font:italic 900 32px Arial;color:var(--go)}
+body[data-theme="B"] .line b{color:#81acff}
+.part{flex:1;min-width:0}
+.part strong{display:block;font-size:23px;line-height:1.3;margin-bottom:4px}
+.action{display:flex;align-items:center;justify-content:space-between;padding:14px 21px;background:var(--go);color:#fff;gap:10px;min-width:222px;clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%)}
+.line .action{width:248px}
+.action:hover{filter:brightness(1.18)}
+.action span{font-size:20px}
+.how{font-weight:650;min-width:160px}
+.how:before{content:"";display:inline-block;background:var(--gold);width:5px;height:16px;transform:skew(-20deg);margin-right:9px;vertical-align:-1px}
+footer{border-top:1px solid var(--line);padding:16px 0}
+@media(max-width:850px){
+  .line{display:grid;grid-template-columns:44px 1fr auto;gap:7px 15px;padding:22px 18px}
+  .line .action{grid-column:3;grid-row:1/3;width:222px;padding:14px;min-width:0}
+  .how{grid-column:2}
+  .graph{width:40%}
+  .banner p{max-width:62%}
+  .brand small{display:none}
+}
+@media(max-width:620px){
+  .links{font-size:14px;gap:12px}
+  .brand{font-size:17px;gap:5px}
+  .brand svg{width:31px}
+  nav .wrap{min-height:60px}
+  main{padding:20px 0}
+  .banner{padding:26px 18px 85px}
+  .graph{width:80%;top:auto;bottom:0;height:80px}
+  .banner p{font-size:16px;max-width:none}
+  .phase{font-size:11px}
+  .section{align-items:start;flex-direction:column;margin:24px 0 12px}
+  .line{grid-template-columns:35px 1fr;gap:10px;padding:18px 15px}
+  .line b{font-size:25px}
+  .part strong{font-size:20px}
+  .line .action{grid-column:1/-1;grid-row:auto;width:auto;padding:12px 19px}
+  .dim{font-size:15px}
+  h2{font-size:22px}
+}
+.themes{display:flex;border:1px solid #3f5673;background:#0a162a}
+.themes button{display:flex;align-items:center;justify-content:center;gap:7px;color:#c4d1e4;font-size:14px;padding:8px 13px;min-height:44px}
+.themes svg{width:18px;height:18px}
+.themes button[aria-pressed=true]{color:white;background:#1f4896;box-shadow:inset 0 -3px var(--gold)}
+.themes button[aria-pressed=true] svg{color:var(--gold)}
+.themes button:hover{background:#254a88}
+@media(max-width:930px){
+  .links{gap:14px}
+  .themes button{padding-inline:9px}
+}
+@media(max-width:740px){
+  nav .wrap{flex-wrap:wrap;padding:12px 0 0}
+  .links{order:3;width:100%;margin-top:10px;border-top:1px solid #344764}
+  .links a{padding:10px 0}
+  .themes button{padding-inline:8px;gap:4px;font-size:13px}
+  .themes svg{width:16px}
+}
+@media(max-width:350px){
+  .themes svg{display:none}
+}
+@media(prefers-reduced-motion:no-preference){
+  body,.line,.banner,nav{transition:background-color .18s,color .18s}
+}
+body{overflow-wrap:anywhere}
+[id]{scroll-margin-top:18px}
+main a:not(.action),footer a{color:var(--link);text-decoration:underline;text-underline-offset:4px}
+.banner p{width:min(54%,485px)}
+.part strong{font-family:Arial,sans-serif}
+.action:focus-visible{box-shadow:inset 0 0 0 4px var(--gold)}
+section+section{margin-top:36px}
+.section h2{margin:0}
+h3{font-size:21px;line-height:1.4;margin:10px 0}
+p{margin:10px 0}
 ol,ul{padding-left:1.4em;margin:0}
-li+li{margin-top:8px}
-.done{border-left:6px solid #15705a}
-button,.button,select{font:inherit;min-height:48px;border:1px solid #126456;border-radius:12px;padding:10px 15px;background:#fff;color:#104f43}
-button,.button{cursor:pointer;font-weight:700;background:#116556;color:white;text-align:center;text-decoration:none}
-.button{display:block;margin:14px 0}
-button:hover,.button:hover{background:#08453c}
-:focus-visible{outline:3px solid #e99c1a;outline-offset:3px}
-details{margin-top:12px;padding:0 18px}
-summary{cursor:pointer;padding:15px 0;font-weight:700}
-details>p:last-child,details>ol{padding-bottom:18px}
-small{display:block;color:#445f58;font-size:.94rem}
-code{font-size:.94em}
-.bar{margin:18px 0;background:#e8f3ea}
-progress{display:block;width:100%;height:16px;accent-color:#136455;margin:10px 0}
-label{display:grid;grid-template-columns:minmax(0,1fr) 118px;align-items:center;gap:14px;padding:14px 0;border-top:1px solid #d4ded3}
-label strong{color:#126456;margin-right:8px}
-select{width:100%;padding:6px}
-[data-state="異常"]{background:#ffebe2;color:#90240a}
-[data-state="通過"]{background:#e3f5e6}
-footer{margin-top:32px;border-top:1px solid #d4ded3}
-@media(max-width:740px){.grid{grid-template-columns:1fr}nav a{padding:6px 0}header{font-size:16px}label{grid-template-columns:minmax(0,1fr) 92px;gap:8px}.bar button{width:100%}}
-@media print{body{background:white;font-size:11pt}.hero{background:white;color:#163e36}.hero a,nav,button{display:none}label,article{break-inside:avoid}}
+li+li{margin-top:9px}
+li::marker{color:var(--link);font-weight:700}
+article,details,.bar{background:var(--card);border:1px solid var(--line);padding:clamp(16px,2.5vw,26px)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0}
+.grid article{border-top:3px solid var(--go)}
+.grid article:nth-child(2){border-top-color:var(--gold)}
+.scope article:first-child{border-top-color:#8296b6}
+.tag{display:inline-block;font-size:15px;color:var(--link);font-weight:700;letter-spacing:.06em}
+.done{border-top:3px solid var(--go)}
+.done .tag{margin-bottom:14px}
+.guide{line-height:1.75}
+.guide .tag{font:700 14px ui-monospace,Menlo,monospace}
+.guide h3{margin:4px 0}
+.guide small{margin-bottom:16px}
+small:not(.brand small){display:block;color:var(--dim);font-size:15px}
+code{font-size:15px}
+details{padding:0 18px;margin-top:12px}
+summary{cursor:pointer;font-weight:700;padding:16px 0}
+summary::marker{color:var(--link)}
+details>p:last-child{padding-bottom:10px}
+.row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#save{min-height:48px}
+.bar{margin:16px 0;border-top:3px solid var(--go)}
+progress{width:100%;height:16px;display:block;margin:14px 0;accent-color:var(--link)}
+label{display:grid;grid-template-columns:minmax(0,1fr) 118px;gap:14px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+label strong{font-family:ui-monospace,Menlo,monospace;color:var(--link);margin-right:10px}
+label small{margin-top:5px}
+select{width:100%;min-height:48px;font:inherit;background:var(--paper);color:var(--ink);border:1px solid var(--dim);padding:6px;cursor:pointer}
+select[data-state="異常"]{background:#ffebe2;color:#8b1b08;color-scheme:light;border-color:#cf4832}
+select[data-state="通過"]{background:#d8f7e6;color:#054834;color-scheme:light;border-color:#20936e}
+body[data-theme="B"] select[data-state="異常"]{background:#4f2028;color:#ffcfca;color-scheme:dark;border-color:#ff8a7a}
+body[data-theme="B"] select[data-state="通過"]{background:#103c39;color:#a0f6cc;color-scheme:dark;border-color:#51c799}
+select:focus-visible{outline:3px solid #f0980a;outline-offset:3px}
+footer.wrap{margin-top:32px;gap:12px;flex-wrap:wrap}
+@media(max-width:850px){
+  .banner p{width:62%}
+  .grid{grid-template-columns:1fr}
+}
+@media(max-width:620px){
+  .banner p{width:auto;max-width:none}
+  .section span{padding-left:20px}
+  .bar button{width:100%}
+  label{gap:9px;grid-template-columns:minmax(0,1fr) 88px}
+  details{padding:0 12px}
+  .part strong{font-size:19px}
+}
+@media print{
+  body[data-theme]{background:white;color:#101f36;color-scheme:light;font-size:11pt;--ink:#101f36;--dim:#30486d;--link:#123fa4;--card:white;--paper:white}
+  .banner{color:#101f36;background:white;padding:0}
+  .graph,nav,button,.action,footer{display:none}
+  label,article{break-inside:avoid}
+}
 </style>
 </head>
-<body>
-<header><a href="https://kamiyu94.github.io/pos-v2/">沛鼎麵線 ／ 門市手冊</a><nav><a href="#scope">功能進度</a><a href="#downloads">下載更新</a><a href="#field">實機驗收</a></nav></header>
-<main>
-<section class="hero">
-<p>隔離測試版　／　ERP 0.22.2 ＋ POS 0.4.5 TEST</p>
-<h1>先更新 ERP，再更新 POS</h1>
-<p>用 Windows 筆電下載兩份檔案。ERP 要全部解壓縮，POS 要保留 ZIP 原檔。只使用測試帳本、測試訂單及模擬款項。</p>
-<a href="#downloads">前往兩個下載按鈕 ↓</a><a href="#field">已更新，開始驗收 ↓</a>
+<body data-theme="B">
+<script>
+const themeKey = 'kris.peiding.theme'
+function themeValue(value) { return value === 'A' ? 'A' : 'B' }
+try { document.body.dataset.theme = themeValue(localStorage.getItem(themeKey)) } catch {}
+</script>
+<nav><div class="wrap"><a class="brand" href="https://kamiyu94.github.io/pos-v2/" aria-label="沛鼎門市手冊首頁"><svg viewBox="0 0 45 34" aria-hidden="true"><path fill="#296af6" d="M0 33 11 1H22L11 33Z"/><path fill="#ec3946" d="M17 17 33 1H45L28 17 36 33H24Z"/><path fill="#ffbd25" d="M0 1H7L4 10H0Z"/></svg>KRIS<small>沛鼎麵線</small></a>
+<div class="links"><a href="#downloads">更新順序</a><a href="#scope">功能進度</a><a href="#field">驗收清單</a></div>
+<div class="themes" role="group" aria-label="選擇網站配色">
+<button type="button" data-choice="A" aria-pressed="false" title="A 經典藍白">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>經典藍白</button>
+<button type="button" data-choice="B" aria-pressed="true" title="B 深夜儀表">
+<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.5 14A10 10 0 0 1 10 2.5 10 10 0 1 0 21.5 14Z"/></svg>深夜儀表</button>
+</div></div></nav>
+<main class="wrap">
+<section class="banner">
+<svg class="graph" viewBox="0 0 500 270" preserveAspectRatio="none" aria-hidden="true">
+<path fill="var(--blue)" d="M0 270 170 0H500V270Z"/>
+<path fill="#0c1d36" d="M120 270 330 0H500V270Z"/>
+<path fill="#fbfdff" d="M42 270 288 0H415L178 225H241L199 270Z"/>
+<path fill="#a5bbda" d="M60 270 313 0H336L91 270Z"/>
+<path fill="var(--red)" d="M205 203 428 0H500V28L304 203Z"/>
+<path fill="#3562ca" d="M326 203 500 50V96L378 203Z"/>
+<path fill="var(--gold)" d="M412 162H434L399 203H378ZM447 162H469L434 203H413Z"/>
+<path fill="none" stroke="#fff" opacity=".66" d="M281 241H450L500 188M147 134H99L52 185M270 234V248M277 234V248"/>
+</svg>
+<div class="phase mono"><span class="test">TEST</span> ERP 0.22.2　/　POS 0.4.5</div>
+<h1>先更新 ERP<br>再更新 POS</h1>
+<p>請先同步、關帳並備份。<br>只使用測試帳本、測試訂單及模擬款項。</p>
+</section>
+<section id="downloads">
+<div class="section"><h2>門市更新</h2><span>Windows 筆電操作　／　限授權帳號下載</span></div>
+<div class="line"><b>01</b><div class="part"><strong>ERP　0.22.2</strong><div class="dim">適用原版本 0.22.1</div></div><div class="how">全部解壓縮</div><a class="action" rel="noopener noreferrer" target="_blank" href="https://drive.google.com/file/d/1cWOS75qz-ISAJtBH-pYePn-ub0Dc5W_y/view?usp=drivesdk">下載 ERP 0.22.2 <span aria-hidden="true">↗</span></a></div>
+<div class="line"><b>02</b><div class="part"><strong>POS　0.4.5</strong><div class="dim">適用原版本 0.4.3、0.4.4</div></div><div class="how">保留 ZIP 原檔</div><a class="action" rel="noopener noreferrer" target="_blank" href="https://drive.google.com/file/d/1kitsHfctUC-7jKcOpSH35omldjhpyqkM/view?usp=drivesdk">下載 POS 0.4.5 TEST <span aria-hidden="true">↗</span></a></div>
+<p>請先登入 Kris 已開放下載的 Google 帳號。若顯示需要權限，先核對帳號。版本不在上列範圍時先停下來，請 Kris 核對。</p>
+<p><b>動手前</b>　確認兩台平板在線。處理草稿、待傳單、待查單、待退現和未出餐訂單，完成轉帳核對、關帳。暫停操作，備份測試 ERP 與 POS。備份失敗請勿更新。</p>
+<div class="grid guide">
+<article><span class="tag">01　全部解壓縮</span><h3>ERP 0.22.1 → 0.22.2</h3>
+<small>沛鼎ERP_v0.22.1升級v0.22.2.zip</small>
+<ol><li>在 Windows 對 ZIP 按右鍵「全部解壓縮」，放進新的空資料夾，勿覆蓋原安裝目錄。</li>
+<li>雙擊「開始更新.bat」一次，等候完成。「先檢查ERP.bat」只檢查版本。</li>
+<li>雙擊「檢查更新結果.bat」。開啟「更新檢查結果.txt」，確認 v0.22.2、程式核對成功及服務一致。重新登入，再核對舊資料。</li></ol></article>
+<article><span class="tag">02　保留 ZIP 原檔</span><h3>POS 0.4.3 或 0.4.4 → 0.4.5</h3>
+<small>pos-test-0.4.5.zip</small>
+<ol><li>可直接升級。請勿解壓縮、重新壓縮或下載 GitHub 原始碼代替。</li>
+<li>確認「沛鼎測試 - 備份 POS」已成功，雙擊桌面「沛鼎測試 - 更新 POS」，選取原始 ZIP。</li>
+<li>等筆電顯示成功，收銀與廚房都按「重新載入」，核對菜單、歷史訂單與前班留存。請勿重新初始化。</li></ol></article>
+</div>
+<p>更新失敗、版本不符或平板沒有新版提示時，請保留原檔、錯誤畫面與檢查結果，先聯絡 Kris。</p>
+<details><summary>維護人員核對檔案用的 SHA-256</summary><p>ERP 更新包使用 Git 版本與檔案雜湊核對。<br><code>2c09083c3a2c1a21c99b0bcbac65f5981593197f206497a4ad040cd8268ae4d7</code></p><p>POS ZIP 使用原發行金鑰簽署。<br><code>cc24ae83b5d466d28efcae16a3d3422bfec5b84531e5a61bfc092b21a9a0633d</code></p></details>
 </section>
 <h2 id="scope">這次完成哪些功能？</h2>
 <article class="done">
@@ -69,7 +219,7 @@ footer{margin-top:32px;border-top:1px solid #d4ded3}
 <li><b>班次回條</b>　測試 ERP 可下載簽章回條，POS 驗證後分開顯示帳務、庫存的處理結果。</li>
 </ul>
 </article>
-<div class="grid">
+<div class="grid scope">
 <article><span class="tag warn">尚未實作</span><h3>這些情況還要人工處理</h3>
 <p>尚無通用異常核帳功能。遇到配方中途改變、找不到原始資料等無法補登的待查單，保留畫面與原平板，聯絡 Kris。不要重收、刪單或清除 Chrome 資料。</p>
 <p>銀行尚未自動串接。轉帳仍須人工核對。兩套系統仍用 ZIP 和 JSON 交換檔案，沒有自動同步。這版尚未切換正式營運。</p></article>
@@ -80,25 +230,6 @@ footer{margin-top:32px;border-top:1px solid #d4ded3}
 <details><summary>從 0.4.3 直接更新？這些 0.4.4 功能也會一起帶入</summary>
 <p>店主在「菜單 → 免費加量設定」只勾選允許免費加量的配料。主料加量走付費。未涉及本單的其他配料異動不再卡住離線單。若只調價，店主可核對原價後補登。更改配方或售價前請先讓收銀平板上線並完成同步。</p>
 <p>「設定」可更改密碼。每台平板可各自試聽、調整通知與收銀音量、選內建音效或自訂音檔。廚房可收合基本配方，補做分次顯示。報表新增商品規格、銷量與加料明細，關帳逐面額核對取款數量。</p></details>
-<h2 id="downloads">兩份更新檔，依序操作</h2>
-<p>請先登入 Kris 已開放下載的 Google 帳號。若顯示需要權限，先核對帳號。版本不在下列範圍時先停下來，請 Kris 核對。</p>
-<p><b>動手前</b>　確認兩台平板在線。處理草稿、待傳單、待查單、待退現和未出餐訂單，完成轉帳核對、關帳。暫停操作，備份測試 ERP 與 POS。備份失敗請勿更新。</p>
-<div class="grid">
-<article><span class="tag">01　全部解壓縮</span><h3>ERP 0.22.1 → 0.22.2</h3>
-<small>沛鼎ERP_v0.22.1升級v0.22.2.zip</small>
-<a class="button" rel="noopener noreferrer" target="_blank" href="https://drive.google.com/file/d/1cWOS75qz-ISAJtBH-pYePn-ub0Dc5W_y/view?usp=drivesdk">下載 ERP 0.22.2 ↗</a>
-<ol><li>在 Windows 對 ZIP 按右鍵「全部解壓縮」，放進新的空資料夾，勿覆蓋原安裝目錄。</li>
-<li>雙擊「開始更新.bat」一次，等候完成。「先檢查ERP.bat」只檢查版本。</li>
-<li>雙擊「檢查更新結果.bat」。開啟「更新檢查結果.txt」，確認 v0.22.2、程式核對成功及服務一致。重新登入，再核對舊資料。</li></ol></article>
-<article><span class="tag">02　保留 ZIP 原檔</span><h3>POS 0.4.3 或 0.4.4 → 0.4.5</h3>
-<small>pos-test-0.4.5.zip</small>
-<a class="button" rel="noopener noreferrer" target="_blank" href="https://drive.google.com/file/d/1kitsHfctUC-7jKcOpSH35omldjhpyqkM/view?usp=drivesdk">下載 POS 0.4.5 TEST ↗</a>
-<ol><li>可直接升級。請勿解壓縮、重新壓縮或下載 GitHub 原始碼代替。</li>
-<li>確認「沛鼎測試 - 備份 POS」已成功，雙擊桌面「沛鼎測試 - 更新 POS」，選取原始 ZIP。</li>
-<li>等筆電顯示成功，收銀與廚房都按「重新載入」，核對菜單、歷史訂單與前班留存。請勿重新初始化。</li></ol></article>
-</div>
-<p>更新失敗、版本不符或平板沒有新版提示時，請保留原檔、錯誤畫面與檢查結果，先聯絡 Kris。</p>
-<details><summary>維護人員核對檔案用的 SHA-256</summary><p>ERP 更新包使用 Git 版本與檔案雜湊核對。<br><code>2c09083c3a2c1a21c99b0bcbac65f5981593197f206497a4ad040cd8268ae4d7</code></p><p>POS ZIP 使用原發行金鑰簽署。<br><code>cc24ae83b5d466d28efcae16a3d3422bfec5b84531e5a61bfc092b21a9a0633d</code></p></details>
 <h2>更新後先試這三件事</h2>
 <article><ol>
 <li><b>交班</b>　先數抽屜，再比對開班帶入的面額。改過數量要重新勾選確認。跨午夜不用重開班。</li>
@@ -107,11 +238,28 @@ footer{margin-top:32px;border-top:1px solid #d4ded3}
 </ol></article>
 <h2 id="field">實機驗收清單</h2>
 <p>第一次使用可先看<a href="https://kamiyu94.github.io/pos-v2/emily-pos-test-guide.html">新版截圖與 18 項基本操作</a>。以下 60 項另存於這台裝置的瀏覽器。建議用同一台平板逐組記錄，先做 A，再由兩人分工驗收。若有異常，另附測試編號、班次、單號、時間和兩端截圖。</p>
-<div class="bar"><div class="row"><b id="count" role="status">尚未登記</b><button id="save" type="button">匯出驗收結果 .txt</button></div>
+<div class="bar"><div class="row"><b id="count" role="status">尚未登記</b><button class="action" id="save" type="button">匯出驗收結果 .txt</button></div>
 <progress value="0" max="60" aria-label="已測項數"></progress><small id="info">只保留本機結果，不會自動傳送。測完請匯出交給 Kris。</small></div>
 <div id="groups"></div><noscript>請啟用瀏覽器 JavaScript 才能記錄驗收結果。</noscript>
 </main>
-<footer><a href="#field">回到匯出結果 ↑</a><a href="#downloads">回到下載 ↑</a><a href="https://kamiyu94.github.io/pos-v2/">所有手冊</a></footer>
+<footer class="wrap"><a href="#field">回到匯出結果 ↑</a><a href="#downloads">回到下載 ↑</a><a href="https://kamiyu94.github.io/pos-v2/">所有手冊</a></footer>
+<script>
+const themes = document.querySelectorAll('[data-choice]')
+function applyTheme(value) {
+  const current = themeValue(value)
+  document.body.dataset.theme = current
+  themes.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.choice === current)))
+}
+applyTheme(document.body.dataset.theme)
+themes.forEach(btn => btn.addEventListener('click', () => {
+  applyTheme(btn.dataset.choice)
+  try { localStorage.setItem(themeKey, btn.dataset.choice) } catch {}
+}))
+window.addEventListener('storage', e => {
+  if (e.key === themeKey || e.key === null) applyTheme(e.newValue)
+})
+</script>
+
 <script>
 const groups = [
  ['點餐與雙機分工',[
