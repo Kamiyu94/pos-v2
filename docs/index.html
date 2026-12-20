@@ -1,114 +1,224 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="zh-Hant-TW">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#123f36">
-  <title>沛鼎麵線 POS v2｜門市手冊與下載</title>
-  <style>
-    * {box-sizing:border-box}
-    body {margin:0;background:#faf8f2;color:#143e36;font:17px/1.65 system-ui,"PingFang TC","Microsoft JhengHei",sans-serif}
-    .wrap {width:min(1120px,90%);margin:auto}
-    header {background:#133f37;color:white}
-    header .wrap,footer,.brand,.action {display:flex;align-items:center;gap:12px}
-    header .wrap,footer {justify-content:space-between}
-    header .wrap {min-height:82px}
-    .brand {font-size:1.24rem;letter-spacing:.03em;font-weight:750}
-    .brand svg {width:46px}
-    .test {font-size:.88rem;font-weight:600;color:#ffda96;border:1px solid #b39c70;padding:3px 12px;border-radius:8px}
-    main {padding:clamp(34px,6vw,80px) 0 48px}
-    h1,h2,p {margin:0}
-    h1 {font-size:clamp(2.05rem,4.5vw,3.3rem);letter-spacing:.03em;line-height:1.3}
-    p {color:#50655e}
-    .intro {margin:10px 0 12px}
-    .update {display:inline-block;margin-bottom:26px;padding:10px 16px;border-radius:10px;background:#133f37;color:white;font-size:1rem;font-weight:700}
-    .update:hover,.update:focus-visible {background:#116052}
-    nav {display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
-    a {color:inherit;text-decoration:none}
-    .card {display:flex;flex-direction:column;overflow:hidden;background:white;border-radius:22px;border:1px solid #d9dfd7;box-shadow:0 5px 10px #133f3706;transition:box-shadow .18s,border-color .18s}
-    .card:hover,.card:focus-visible {box-shadow:0 10px 25px #133f3718;border-color:#126455}
-    .card:focus-visible {outline:4px solid #e19937;outline-offset:4px}
-    .art {width:100%;height:152px;padding:15px;background:#fcebc9;stroke:#13483d;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;fill:none}
-    .card:nth-child(2) .art {background:#ddefe6}
-    .card:last-child .art {background:#e0ecf3}
-    .copy {display:flex;flex-direction:column;flex:1;padding:26px}
-    h2 {font-size:1.4rem;line-height:1.43;text-wrap:balance}
-    h2 span {display:block}
-    .copy p {font-size:1rem;margin:12px 0 28px}
-    .action {margin-top:auto;font-weight:700;color:#116052;justify-content:space-between;border-top:1px solid #e3e8e3;padding-top:17px}
-    .action svg {width:24px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
-    footer {padding:20px 0 40px;border-top:1px solid #d4ddd5;flex-wrap:wrap;color:#536960;font-size:.92rem}
-    @media(max-width:880px) {
-      nav {grid-template-columns:1fr;gap:16px}
-      .card {flex-direction:row}
-      .art {width:26%;height:auto;padding:8px}
-      .copy {padding:20px}
-      .copy p {margin:6px 0 16px}
-    }
-    @media(max-width:560px) {
-      header .wrap {min-height:68px}
-      .brand {font-size:1rem;gap:8px}
-      .brand svg {width:36px}
-      .test {font-size:.78rem;padding:2px 8px}
-      .intro {margin-bottom:22px}
-      .art {width:23%;padding:2px}
-      .copy {padding:16px}
-      h2 {font-size:clamp(1rem,4.8vw,1.18rem)}
-      .copy p,.action {font-size:.95rem}
-      .action {padding-top:12px}
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>沛鼎麵線 POS v2｜門市手冊與下載</title>
+<style>
+*{box-sizing:border-box}
+:root{
+  --bg:#f0f3f8;--card:#fff;--ink:#101f36;--muted:#50607a;--border:#cbd6e7;--link:#1249aa;
+  --go:#104cbc;--nav:#101e36;--head:#123fa4;--blue:#225bd5;--red:#db383a;--gold:#ffc533;
+  --soft:#e6efff;--track:#344764;--pass:#115f3c;--pass-bg:#e2f5ec;--fail:#8b1b08;--fail-bg:#ffebe2;
+  --warn:#733b04;--warn-bg:#fff1cc;--cut:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%);
+}
+@media screen{
+  body[data-theme="B"]{
+    color-scheme:dark;--bg:#08101f;--card:#111f36;--ink:#f1f6ff;--muted:#b1c3dc;--border:#324964;--link:#91baff;
+    --go:#2661cd;--nav:#060e1a;--head:#15294a;--blue:#1947a8;--soft:#192f50;
+    --pass:#a0f6cc;--pass-bg:#103c39;--fail:#ffcfca;--fail-bg:#4f2028;--warn:#ffde88;--warn-bg:#382c12;
+  }
+}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 "PingFang TC","Microsoft JhengHei",system-ui,sans-serif;overflow-wrap:anywhere}
+a{color:var(--link);text-underline-offset:4px;font-weight:650}
+button,select,input,textarea{font:inherit;color:inherit}
+button,summary{cursor:pointer}
+:focus-visible{outline:3px solid #e99c1a;outline-offset:3px}
+.kl-wrap{width:min(1060px,90%);margin:auto}
+.kl-nav{background:var(--nav);color:white}
+.kl-nav .kl-wrap,.kl-brand,.kl-links{display:flex;align-items:center;justify-content:space-between}
+.kl-nav .kl-wrap{min-height:76px;gap:12px}
+.kl-nav a{color:inherit;text-decoration:none;display:inline-flex;align-items:center;min-height:44px}
+.kl-nav .kl-brand{gap:11px;font:900 21px Arial,sans-serif;letter-spacing:.02em;white-space:nowrap}
+.kl-brand svg{width:42px}
+.kl-brand small{font:600 13px system-ui;letter-spacing:.13em;opacity:.82;border-left:1px solid #8695a9;padding-left:12px}
+.kl-links{gap:24px;font-size:15px}
+.kl-links a:hover,.kl-links a[aria-current="page"]{text-decoration:underline 3px var(--gold);text-underline-offset:7px}
+.kl-themes{display:flex;border:1px solid #3f5673;background:#0a162a}
+.kl-themes button{display:flex;align-items:center;justify-content:center;gap:7px;color:#c4d1e4;background:none;border:0;font-size:14px;font-weight:700;padding:8px 13px;min-height:44px}
+.kl-themes svg{width:18px;height:18px}
+.kl-themes button[aria-pressed=true]{color:white;background:#1f4896;box-shadow:inset 0 -3px var(--gold)}
+.kl-themes button[aria-pressed=true] svg{color:var(--gold)}
+.kl-themes button:hover{background:#254a88}
+.kl-banner{background:var(--head);position:relative;overflow:hidden;color:white;padding:36px 4.6%;isolation:isolate;clip-path:polygon(0 0,100% 0,100% calc(100% - 30px),calc(100% - 30px) 100%,0 100%);margin:0 0 24px}
+.kl-art{position:absolute;right:0;top:0;width:48%;height:100%;z-index:-1}
+.kl-label{display:flex;align-items:center;gap:12px;color:var(--gold);font:700 13px ui-monospace,Menlo,monospace;letter-spacing:.08em}
+.kl-label b,.kl-badge{display:inline-block;background:var(--gold);color:#102039;padding:5px 10px;font:800 14px/1.3 system-ui,sans-serif}
+.kl-banner h1{font-size:clamp(30px,4.2vw,50px);line-height:1.2;margin:18px 0 12px;letter-spacing:.015em}
+.kl-banner p{width:54%;margin:0;font-size:17px}
+.kl-button{display:inline-flex;align-items:center;justify-content:center;gap:16px;padding:12px 18px;min-height:48px;background:var(--go);color:white;text-decoration:none;font-weight:700;clip-path:var(--cut)}
+.kl-button:hover,.kl-button:focus-visible{box-shadow:inset 0 -4px var(--gold)}
+.kl-title{border-left:6px solid var(--go);padding-left:14px;font-size:24px;line-height:1.3;margin:32px 0 16px}
+.kl-panel{background:var(--card);border:1px solid var(--border);padding:clamp(16px,3vw,28px)}
+.kl-panel[open]{box-shadow:inset 5px 0 var(--gold)}
+body[data-theme="B"] .kl-panel[open]>summary{color:var(--gold)}
+.kl-footer{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:32px;padding:18px 0 32px;border-top:1px solid var(--border);font-size:15px;color:var(--muted)}
+@media(max-width:960px){
+  .kl-brand small{display:none}
+  .kl-links{gap:14px}
+  .kl-themes button{padding-inline:9px}
+  .kl-art{width:41%}
+  .kl-banner p{width:60%}
+}
+@media(max-width:790px){
+  .kl-nav .kl-wrap{flex-wrap:wrap;gap:8px 0;padding:12px 0 0}
+  .kl-links{order:3;width:100%;border-top:1px solid #344764;font-size:14px;gap:6px}
+  .kl-themes button{padding-inline:8px;gap:4px;font-size:13px}
+  .kl-themes svg{width:16px}
+  .kl-nav .kl-brand{font-size:17px;gap:5px}
+  .kl-brand svg{width:31px}
+}
+@media(max-width:620px){
+  .kl-banner{padding:24px 18px 84px;margin-bottom:16px}
+  .kl-art{width:80%;height:78px;top:auto;bottom:0}
+  .kl-banner p{width:100%;font-size:16px}
+  .kl-label{font-size:11px}
+  .kl-title{font-size:21px}
+}
+@media(max-width:375px){
+  .kl-themes svg{display:none}
+  .kl-nav .kl-brand{font-size:15px}
+  .kl-brand svg{width:26px}
+}
+@media print{
+  .kl-nav,.kl-art,.kl-footer{display:none}
+  :root{--bg:white;--gold:#ddd}
+  .kl-banner{color:#101f36;background:white;padding:0;clip-path:none}
+  .kl-banner p{width:auto}
+  .kl-label,body[data-theme] .kl-panel[open]>summary{color:#101f36}
+  .kl-wrap{width:100%}
+}
+main{padding-top:32px}
+.kl-banner .kl-button{margin-top:18px;color:#102039;background:var(--gold);font-size:16px}
+.kl-banner .kl-button:hover,.kl-banner .kl-button:focus-visible{background:white}
+.manuals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.card{background:var(--card);border:1px solid var(--border);color:var(--ink);text-decoration:none;display:flex;flex-direction:column;font-weight:400}
+.card:hover,.card:focus-visible{border-color:var(--link)}
+.visual{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:10px;padding:10px 20px;background:var(--head);border-bottom:3px solid var(--blue)}
+.card:nth-child(2) .visual{border-color:var(--red)}
+.card:last-child .visual{border-color:var(--gold)}
+.visual b{font:italic 900 36px Arial;color:var(--gold)}
+.art{width:100%;height:108px;stroke:#122952;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.copy{display:flex;flex:1;flex-direction:column;padding:20px}
+.copy h2{font-size:22px;line-height:1.45;margin:0;text-wrap:balance}
+.copy h2 span{display:block;font-size:16px;color:var(--muted)}
+.copy p{font-size:16px;color:var(--muted);margin:10px 0 22px}
+.action{margin-top:auto;border-top:1px solid var(--border);padding-top:14px;color:var(--link);font-weight:750;display:flex;align-items:center;justify-content:space-between}
+.action svg{stroke:currentColor;fill:none;stroke-width:2;width:24px;height:24px}
+@media(max-width:900px){
+  .manuals{grid-template-columns:1fr;gap:14px}
+  .card{display:grid;grid-template-columns:24% 1fr}
+  .visual{grid-template-columns:1fr;justify-items:center;align-content:center;padding:12px;gap:0}
+  .visual b{font-size:24px}
+  .art{height:auto;max-width:132px}
+  .copy{padding:16px}
+  .copy p{margin:6px 0 12px}
+}
+@media(max-width:620px){
+  main{padding-top:18px}
+  .visual{padding:4px}
+  .copy{padding:12px}
+  .copy h2{font-size:18px}
+  .copy p,.action{font-size:15px}
+  .kl-banner .kl-button{padding:10px 12px;font-size:15px}
+}
+</style>
 </head>
-<body>
-  <header><div class="wrap">
-    <div class="brand">
-      <svg viewBox="0 0 56 56" fill="none" aria-hidden="true">
-        <rect width="56" height="56" rx="17" fill="#ffcb7a"/>
-        <path stroke="#124539" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M10 27h36c-1 8-7 15-18 15S11 35 10 27Zm11 18h14M18 22c0-8 8-8 8 0m-4 0c0-11 9-11 9 0m-4 0c0-7 9-7 9 0M24 14l18-6m-12 9 14-4"/>
-      </svg>
-      沛鼎麵線 POS v2
-    </div>
-    <span class="test">0.4.5 TEST</span>
-  </div></header>
-  <main class="wrap">
-    <h1>門市手冊與下載</h1>
-    <p class="intro">這次可帶入前班零用金、跨班退款，並在 ERP 核對補做耗用與簽章回條。先看更新指南，確認已完成、尚未開發與待實機驗收的項目。</p>
-    <a class="update" href="./update-045.html">ERP 0.22.2 與 POS 0.4.5 更新指南 →</a>
-    <nav aria-label="手冊與版本下載">
+<body data-theme="B">
+<script>
+(() => {
+  const key = 'kris.peiding.theme'
+  const apply = value => {
+    const theme = value === 'A' ? 'A' : 'B'
+    document.body.dataset.theme = theme
+    document.querySelectorAll('.kl-themes [data-choice]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.choice === theme))
+    })
+  }
+  const restore = () => {
+    try { apply(localStorage.getItem(key)) } catch { apply(document.body.dataset.theme) }
+  }
+  restore()
+  document.addEventListener('DOMContentLoaded', () => {
+    apply(document.body.dataset.theme)
+    document.querySelectorAll('.kl-themes [data-choice]').forEach(button => {
+      button.addEventListener('click', () => {
+        apply(button.dataset.choice)
+        try { localStorage.setItem(key, button.dataset.choice) } catch {}
+      })
+    })
+  })
+  window.addEventListener('storage', event => {
+    if (event.key === key || event.key === null) restore()
+  })
+  window.addEventListener('pageshow', event => { if (event.persisted) restore() })
+})()
+</script>
+<nav id="top" class="kl-nav" aria-label="主導覽">
+<div class="kl-wrap">
+<a class="kl-brand" href="./index.html" aria-label="Kamiyu Lab 沛鼎麵線首頁"><svg viewBox="0 0 45 34" aria-hidden="true"><path fill="#296af6" d="M0 33 11 1H22L11 33Z"/><path fill="#ec3946" d="M17 17 33 1H45L28 17 36 33H24Z"/><path fill="var(--gold)" d="M0 1H7L4 10H0Z"/></svg>Kamiyu Lab<small>沛鼎麵線</small></a>
+<div class="kl-links"><a href="./index.html" aria-current="page">門市首頁</a><a href="./emily-pos-test-guide.html">操作指南</a><a href="./pos-v2-install-guide.html">安裝手冊</a><a href="./update-045.html">更新驗收</a></div>
+<div class="kl-themes" role="group" aria-label="選擇網站配色">
+<button type="button" data-choice="A" aria-pressed="false" title="A 經典藍白">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>經典藍白</button>
+<button type="button" data-choice="B" aria-pressed="true" title="B 深夜儀表">
+<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.5 14A10 10 0 0 1 10 2.5 10 10 0 1 0 21.5 14Z"/></svg>深夜儀表</button>
+</div>
+</div>
+</nav>
+<main class="kl-wrap">
+<section class="kl-banner">
+<svg class="kl-art" viewBox="0 0 500 270" preserveAspectRatio="none" aria-hidden="true">
+<path fill="var(--blue)" d="M0 270 170 0H500V270Z"/>
+<path fill="#0c1d36" d="M120 270 330 0H500V270Z"/>
+<path fill="#fbfdff" d="M42 270 288 0H415L178 225H241L199 270Z"/>
+<path fill="#a5bbda" d="M60 270 313 0H336L91 270Z"/>
+<path fill="var(--red)" d="M205 203 428 0H500V28L304 203Z"/>
+<path fill="#3562ca" d="M326 203 500 50V96L378 203Z"/>
+<path fill="var(--gold)" d="M412 162H434L399 203H378ZM447 162H469L434 203H413ZM425 153L500 110V133L462 153Z"/>
+<path fill="none" stroke="#fff" opacity=".66" d="M281 241H450L500 188M147 134H99L52 185M270 234V248M277 234V248"/>
+</svg>
+<div class="kl-label"><b>TEST</b>ERP 0.22.2　/　POS 0.4.5</div>
+<h1>沛鼎麵線<br>門市手冊與下載</h1>
+<p>第一次裝機先看安裝手冊。已裝好請先更新，再用雙平板試跑。</p>
+<a class="kl-button" href="./update-045.html">開啟更新指南與驗收清單 →</a>
+</section>
+<h2 class="kl-title">選擇要做的事</h2>
+<nav class="manuals" aria-label="手冊與版本下載">
       <a class="card" href="./emily-pos-test-guide.html">
-        <svg class="art" viewBox="0 0 180 126" aria-hidden="true">
-          <rect x="26" y="21" width="128" height="85" rx="10" fill="#fffdf6"/>
-          <path d="M39 35h102M39 48h28v16H39zM39 76h28v16H39zM80 48h27v16H80zM80 76h27v16H80z" fill="#ffcb7a"/>
-          <circle cx="135" cy="85" r="26" fill="#126455"/>
+        <div class="visual"><b aria-hidden="true">01</b><svg class="art" viewBox="0 0 180 126" aria-hidden="true">
+          <rect x="26" y="21" width="128" height="85" rx="10" fill="#f5f8ff"/>
+          <path d="M39 35h102M39 48h28v16H39zM39 76h28v16H39zM80 48h27v16H80zM80 76h27v16H80z" fill="var(--gold)"/>
+          <circle cx="135" cy="85" r="26" fill="#2661cd"/>
           <path d="m122 85 9 9 17-20" stroke="white" stroke-width="5"/>
-        </svg>
+        </svg></div>
         <div class="copy"><h2>Emily 操作指南與實機測試手冊</h2>
           <p>從開班、點餐到關帳，跟著截圖完成 18 項測試，勾選結果並匯出回報。</p>
           <span class="action">開始試跑<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></span>
         </div>
       </a>
       <a class="card" href="./pos-v2-install-guide.html">
-        <svg class="art" viewBox="0 0 180 126" aria-hidden="true">
-          <rect x="24" y="23" width="116" height="77" rx="7" fill="#fffdf6"/>
-          <path d="M12 96h139l-7 10H20z" fill="#8fceb2"/>
+        <div class="visual"><b aria-hidden="true">02</b><svg class="art" viewBox="0 0 180 126" aria-hidden="true">
+          <rect x="24" y="23" width="116" height="77" rx="7" fill="#f5f8ff"/>
+          <path d="M12 96h139l-7 10H20z" fill="#90b9ff"/>
           <path d="M55 58q24-21 48 0M64 68q15-13 30 0" stroke-width="5"/>
-          <circle cx="79" cy="78" r="3" fill="#13483d"/>
-          <rect x="112" y="45" width="48" height="66" rx="6" fill="#ffcb7a"/>
+          <circle cx="79" cy="78" r="3" fill="#122952"/>
+          <rect x="112" y="45" width="48" height="66" rx="6" fill="var(--gold)"/>
           <path d="M128 101h16M126 76l7 7 13-15"/>
-        </svg>
+        </svg></div>
         <div class="copy"><h2>維護人員安裝手冊</h2>
           <p>設定 Windows 主機、建立桌面捷徑，再連接收銀與廚房平板。</p>
           <span class="action">查看安裝步驟<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></span>
         </div>
       </a>
       <a class="card" href="./update-045.html#downloads">
-        <svg class="art" viewBox="0 0 180 126" aria-hidden="true">
-          <path d="M37 60 90 37l53 23v32l-53 22-53-22z" fill="#fffdf6"/>
-          <path d="m37 60 53 23 53-23v32l-53 22-53-22z" fill="#a5cdd9"/>
+        <div class="visual"><b aria-hidden="true">03</b><svg class="art" viewBox="0 0 180 126" aria-hidden="true">
+          <path d="M37 60 90 37l53 23v32l-53 22-53-22z" fill="#f5f8ff"/>
+          <path d="m37 60 53 23 53-23v32l-53 22-53-22z" fill="#90b9ff"/>
           <path d="M90 84v30M37 60l53-23 53 23"/>
-          <circle cx="90" cy="40" r="30" fill="#ffcb7a"/>
+          <circle cx="90" cy="40" r="30" fill="var(--gold)"/>
           <path d="M90 24v30m-13-13 13 13 13-13" stroke-width="4"/>
-        </svg>
+        </svg></div>
         <div class="copy"><h2>下載安裝／更新檔<span>（Google Drive）</span></h2>
           <p>用已獲授權的 Google 帳號下載兩份更新檔。ERP 要先解壓縮，POS 要保留 ZIP 原檔。</p>
           <span class="action">下載與驗收清單<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></span>
@@ -116,6 +226,6 @@
       </a>
     </nav>
   </main>
-  <footer class="wrap"><span>僅供測試，請勿輸入真實顧客或交易資料。</span><span>手冊進度儲存在目前的瀏覽器。</span></footer>
+  <footer class="kl-wrap kl-footer"><span>僅供測試，請勿輸入真實顧客或交易資料。</span><span>手冊進度儲存在目前的瀏覽器。</span></footer>
 </body>
 </html>
