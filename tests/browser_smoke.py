@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import threading
 from pathlib import Path
+from unittest.mock import patch
 
 import uvicorn
 from playwright.sync_api import sync_playwright
@@ -644,6 +645,30 @@ def scenario(browser, url, folder):
         button(k, "全部完成").click()
         button(c, "可出餐 1").click()
         button(c, "確認出餐").click()
+        c.get_by_text("沒有待處理的訂單", exact=True).wait_for()
+        day = c.context.request.get(url + "/api/state").json()["shift_day"]
+        with patch("pos_v2.realtime.today", return_value="2099-12-31"):
+            for page in (c, k):
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                page.locator("#overnight").filter(has_text=day).wait_for()
+                button(page, "出餐記錄").click()
+                page.locator(".record").first.wait_for()
+                assert page.locator("#record-day").input_value() == day
+                button(page, "今天").click()
+                page.get_by_text("所選日期或班次沒有訂單").wait_for()
+                button(page, "本班營業日").click()
+                page.locator(".record").first.wait_for()
+                button(page, "返回進行中").click()
+            button(c, "報表").click()
+            c.locator("#report-day").wait_for()
+            assert c.locator("#report-day").input_value() == day
+            c.screenshot(path=folder / "overnight.png", full_page=True)
+        for page in (c, k):
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            page.locator("#overnight").wait_for(state="hidden")
+        print(
+            "PASS overnight active day in cashier and kitchen history, today toggle, daily report"
+        )
         button(c, "點餐").click()
         k.context.set_offline(True)
         c.locator(".product").first.click()
@@ -734,9 +759,22 @@ def scenario(browser, url, folder):
         c.locator(".record-summary").wait_for()
         assert not c.locator(".record button").count()
         button(c, "返回進行中").click()
-        # Automatic retry after a request never reaches the host, followed by a cash refund.
+        # Keep this fixture's second opening at zero after verifying the editable suggestion.
         button(c, "輸入開班現金").click()
+        assert c.locator('[name="100"]').input_value() == "1"
+        assert "與前班留存相符" in c.locator("#subtotal").inner_text()
         button(c, "確認送出").click()
+        assert c.locator("dialog").is_visible()
+        c.locator("#handoff-confirm").check()
+        c.locator('[name="100"]').fill("0")
+        assert not c.locator("#handoff-confirm").is_checked()
+        c.locator('[name="50"]').fill("2")
+        assert "面額已調整" in c.locator("#subtotal").inner_text()
+        c.locator('[name="50"]').fill("0")
+        assert "比前班少 $100" in c.locator("#subtotal").inner_text()
+        c.locator("#handoff-confirm").check()
+        button(c, "確認送出").click()
+        # Automatic retry after a request never reaches the host, followed by a cash refund.
         c.locator(".product").first.click()
         c.route("**/api/payments", lambda route: route.abort(), times=1)
         button(c, "收款").click()
@@ -770,7 +808,8 @@ def scenario(browser, url, folder):
         k.screenshot(path=folder / "kitchen-records.png", full_page=True)
         c.locator("#record-shift").select_option(index=1)
         assert c.locator(".record").count() == 2
-        assert not c.locator(".record button").count()
+        assert c.locator(".record button").count() == 2
+        assert c.locator(".record [data-action=refund-cross]").count() == 2
         c.locator("#record-shift").select_option(index=2)
         assert "營業淨額 $0" in c.locator(".record-summary").inner_text()
         c.locator("#record-kind").select_option("handed")
@@ -1044,6 +1083,17 @@ def peak(browser, url, folder):
         button(c, "確認例外關帳").tap()
         button(c, "輸入開班現金").wait_for()
         print("PASS denomination subtotals, 4 pieces / $660 withdrawn and exception close")
+        button(c, "輸入開班現金").click()
+        for unit, count in [(500, 4), (100, 15), (50, 20), (10, 40), (5, 20)]:
+            assert c.locator(f'[name="{unit}"]').input_value() == str(count)
+        assert "開班合計 $5,000" in c.locator("#subtotal").inner_text()
+        c.screenshot(path=folder / "handoff.png", full_page=True)
+        c.locator("#handoff-confirm").check()
+        button(c, "確認送出").click()
+        c.locator(".product").first.wait_for()
+        assert "opening" not in c.context.request.get(url + "/api/state").json()
+        print("PASS exception close carries $5,000 into next shift, hidden after opening")
+        cross_shift_scenario(c, k, folder)
         assert not errors, errors
         print(
             "PASS 19 orders, 1 remake, retries, mixed stations, partial & full refund, live owner report"
@@ -1053,7 +1103,67 @@ def peak(browser, url, folder):
         k.context.close()
 
 
-def main(run=scenario, wrap=lambda app: app):
+def cross_shift_scenario(c, k, folder):
+    button(c, "出餐進度").tap()
+    for page in (c, k):
+        button(page, "出餐記錄").tap()
+        page.locator("#record-query").fill("016")
+        page.locator(".record").filter(has_text="加大腸").wait_for()
+    assert not k.locator(".record button").count()
+    c.context.set_offline(True)
+    c.get_by_text("目前離線，顯示上次查詢結果", exact=False).wait_for()
+    assert not button(c, "跨班退款").count()
+    c.context.set_offline(False)
+    button(c, "跨班退款").tap()
+    assert "加大腸" in c.locator("dialog").inner_text()
+    c.locator('input[name="items"]').check()
+    button(c, "退款試算").tap()
+    c.get_by_text("核准退現 $90", exact=True).wait_for()
+    assert "第 1 班 #016" in c.locator("dialog").inner_text()
+    c.locator("input[name=reason]").fill("前班多收一份")
+    c.screenshot(path=folder / "cross-approve.png")
+    enter_password(c, "test-owner-password")
+    button(c, "店主核准").tap()
+    c.locator(".cross-pending").wait_for()
+    k.locator(".record").filter(has_text="跨班退款 $90").wait_for()
+    assert "前班多收一份" not in k.locator("main").inner_text()
+    assert not k.locator("[data-action=deliver-cross]").count()
+    c.reload()
+    button(c, "關帳").tap()
+    c.locator(".cross-pending").wait_for()
+    assert not button(c, "開始盤點").count()
+    assert "加大腸" in c.locator(".cross-pending").inner_text()
+    c.screenshot(path=folder / "cross-pending.png")
+    button(c, "確認退現 $90").tap()
+    button(c, "已交付現金").tap()
+    button(c, "開始盤點").wait_for()
+    button(c, "出餐進度").tap()
+    button(c, "出餐記錄").tap()
+    c.locator("#record-query").fill("016")
+    c.locator(".record").filter(has_text="原班金額不變").wait_for()
+    assert not button(c, "跨班退款").count()
+    c.locator("#record-shift").select_option(index=2)
+    assert "營業淨額 −$90" in c.locator(".record-summary").inner_text()
+    button(c, "報表").tap()
+    c.locator("#report-shift").select_option(index=2)
+    c.locator(".report-numbers").filter(has_text="跨班退款 $90").wait_for()
+    assert "商品與營收合計不符" not in c.locator("main").inner_text()
+    c.locator('[data-fold="refunds"] summary').tap()
+    c.locator(".count-audit").filter(has_text="第 1 班 #016").wait_for()
+    c.evaluate("window.scrollTo(0,0)")
+    c.screenshot(path=folder / "cross-report.png", full_page=True)
+    button(c, "關帳").tap()
+    button(c, "開始盤點").tap()
+    for value, count in [(1000, 4), (100, 9), (10, 1)]:
+        c.locator(f'[name="{value}"]').fill(str(count))
+    button(c, "確認送出").tap()
+    button(c, "正常關帳").tap()
+    button(c, "確認關帳").tap()
+    button(c, "輸入開班現金").wait_for()
+    print("PASS cross-shift refund $90 including addon, reconnect, pending guard, $4910 close")
+
+
+def main(run=scenario, wrap=lambda app: app, *, factory=create_app):
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as sock:
         path = Path(tmp)
         db = path / "smoke.sqlite"
@@ -1082,7 +1192,7 @@ def main(run=scenario, wrap=lambda app: app):
         sock.bind(("127.0.0.1", 0))
         url = f"https://127.0.0.1:{sock.getsockname()[1]}"
         config = uvicorn.Config(
-            wrap(create_app(db, url)),
+            wrap(factory(db, url)),
             ssl_keyfile=str(path / "key.pem"),
             ssl_certfile=str(path / "cert.pem"),
             log_level="error",

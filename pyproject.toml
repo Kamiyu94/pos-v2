@@ -1,6 +1,6 @@
 [project]
 name = "peiding-pos-v2"
-version = "0.4.4"
+version = "0.4.5"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115", "uvicorn>=0.30", "cryptography>=41",

@@ -3,7 +3,7 @@
 import json
 
 from .auth import SensitiveAction, current
-from .contracts import DomainError, canonical, digest
+from .contracts import DomainError, canonical, digest, parse_json
 from .db import connection, now, uid
 from .ledger import read_events
 
@@ -291,6 +291,57 @@ def _get(history, order_id, revision=None):
     return row
 
 
+def refund_label(item):
+    return " · ".join(
+        [item["name"], item["size"], *(f"{a['name']} × {a['count']}" for a in item["addons"])]
+    )
+
+
+def _order_events(db, order_id, end):
+    return [
+        parse_json(row[0])
+        for row in db.execute(
+            "SELECT body_json FROM events WHERE entity_id=? AND event_seq<=? ORDER BY event_seq",
+            (order_id, end),
+        )
+    ]
+
+
+def _refund_target(db, history, order_id, revision, original_shift_id):
+    if original_shift_id is None:
+        return _get(history, order_id, revision), None
+    # Original items and all prior returns, including those made in intermediate shifts.
+    events = _order_events(db, order_id, history[-1]["event_seq"])
+    if (
+        not events
+        or events[0]["event_type"] != "order_placed"
+        or events[0]["shift_id"] != original_shift_id
+        or not db.execute(
+            "SELECT 1 FROM shifts WHERE id=? AND last_seq<?",
+            (original_shift_id, history[0]["event_seq"]),
+        ).fetchone()
+    ):
+        raise DomainError("ORDER_UNAVAILABLE")
+    row = _get(events, order_id, revision)
+    return row, events[0]
+
+
+def prior_orders(db, events):
+    """Only the original sales adjusted here, as they stood at this range's cutoff."""
+    ids = dict.fromkeys(
+        e["entity_id"]
+        for e in events
+        if e["event_type"] == "refund_approved" and e["original_event_id"]
+    )
+    result = {}
+    for oid in ids:
+        history = _order_events(db, oid, events[-1]["event_seq"])
+        row = _get(history, oid)
+        row["original_shift_id"] = history[0]["shift_id"]
+        result[oid] = row
+    return result
+
+
 def _quote(row, item_ids):
     if row["refund"] or row["remedy"]:
         raise DomainError("ORDER_BUSY")
@@ -502,7 +553,7 @@ class OrderActions:
 
         return self._run(command_id, "availability", [sku_id, unavailable], run)
 
-    def quote_refund(self, order_id, revision, item_ids):
+    def quote_refund(self, order_id, revision, item_ids, *, original_shift_id=None):
         with connection(self.path) as db:
             if current(db, self.token)["username"] != "owner":
                 raise DomainError("OWNER_REQUIRED")
@@ -515,13 +566,24 @@ class OrderActions:
             history = read_events(db, shift["first_seq"] - 1)
             if any(e["event_type"] == "cash_counted" for e in history):
                 raise DomainError("COUNT_LOCKED")
-            return _quote(_get(history, order_id, revision), item_ids)
+            row, _ = _refund_target(db, history, order_id, revision, original_shift_id)
+            return _quote(row, item_ids)
 
     def approve_refund(
-        self, command_id, order_id, revision, item_ids, amount_minor, reason, password
+        self,
+        command_id,
+        order_id,
+        revision,
+        item_ids,
+        amount_minor,
+        reason,
+        password,
+        *,
+        original_shift_id=None,
     ):
         def run(db, history, emit, actor, date):
-            calc = _quote(_get(history, order_id, revision), item_ids)
+            row, sale = _refund_target(db, history, order_id, revision, original_shift_id)
+            calc = _quote(row, item_ids)
             if not reason.strip() or amount_minor != calc["refund_minor"]:
                 raise DomainError("REFUND_MISMATCH")
             calc.update(reason_kind="customer", decision_note=reason)
@@ -534,6 +596,7 @@ class OrderActions:
                     "calculation": calc,
                 },
                 entity=order_id,
+                original=sale,
                 revenue=-amount_minor,
                 payable=amount_minor,
             )
@@ -541,7 +604,8 @@ class OrderActions:
         return self._run(
             command_id,
             "refund",
-            [order_id, revision, item_ids, amount_minor, reason],
+            [order_id, revision, item_ids, amount_minor, reason]
+            + ([original_shift_id] if original_shift_id else []),
             run,
             password=password,
             confirmation=SensitiveAction.REFUND,
@@ -549,7 +613,22 @@ class OrderActions:
 
     def deliver_refund(self, command_id, order_id, refund_id):
         def run(db, history, emit, actor, date):
-            refund = _get(history, order_id)["refund"]
+            # An approval can only be settled from the very same open drawer.
+            approval = next(
+                (
+                    e
+                    for e in reversed(history)
+                    if e["entity_id"] == order_id and e["event_type"] == "refund_approved"
+                ),
+                None,
+            )
+            sale = None
+            if approval and approval["original_event_id"]:
+                events = _order_events(db, order_id, history[-1]["event_seq"])
+                sale = events[0]
+                refund = _get(events, order_id)["refund"]
+            else:
+                refund = _get(history, order_id)["refund"]
             if not refund or refund["refund_id"] != refund_id:
                 raise DomainError("REFUND_UNAVAILABLE")
             amount = refund["calculation"]["refund_minor"]
@@ -568,6 +647,7 @@ class OrderActions:
                     },
                 },
                 entity=order_id,
+                original=sale,
                 cash=-amount,
                 payable=-amount,
             )

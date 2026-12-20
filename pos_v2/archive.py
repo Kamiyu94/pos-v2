@@ -1,5 +1,6 @@
 """One immutable ERP ZIP per closed shift. Historical downloads never rebuild sales."""
 
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 
@@ -40,7 +41,7 @@ def owner(db, token):
 def closed_shifts(db, day=None):
     rows = db.execute(
         """SELECT s.id,s.business_date,s.first_seq,s.last_seq,s.retained,e.body_json,
-        (SELECT content FROM signed_receipts WHERE batch_id=x.batch_id ORDER BY received_at DESC LIMIT 1) receipt
+        (SELECT content FROM signed_receipts WHERE batch_id=x.batch_id ORDER BY rowid DESC LIMIT 1) receipt
         FROM shifts s JOIN events e ON s.last_seq=e.event_seq
         LEFT JOIN closing_exports x ON x.shift_id=s.id WHERE (? IS NULL OR s.business_date=?) ORDER BY s.last_seq DESC""",
         (day, day),
@@ -137,6 +138,19 @@ def import_receipt(path, token, raw, trust):
     body = canonical(receipt)
     with connection(path, write=True) as db:
         owner(db, token)
+        prior = db.execute(
+            "SELECT content FROM signed_receipts WHERE batch_id=? ORDER BY rowid DESC LIMIT 1",
+            (batch,),
+        ).fetchone()
+        if prior:
+            last = parse_json(prior["content"])
+            if datetime.fromisoformat(receipt["committed_at"]) < datetime.fromisoformat(
+                last["committed_at"]
+            ) or any(
+                last[field] == "posted" and receipt[field] == "pending"
+                for field in ("financial_state", "inventory_state")
+            ):
+                raise DomainError("RECEIPT_OUTDATED")
         db.execute(
             "INSERT OR IGNORE INTO signed_receipts VALUES (?,?,?,?)",
             (sha256(body).hexdigest(), batch, body.decode(), now()),

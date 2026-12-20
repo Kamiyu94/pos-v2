@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ERP 0.22.2 × POS 0.4.5 TEST｜沛鼎門市更新與實機驗收</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#193c37;background:#faf7ee;font:17px/1.7 system-ui,"Microsoft JhengHei",sans-serif;overflow-wrap:anywhere}
+main,header,footer{width:min(1030px,92%);margin:auto}
+header,footer,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header,footer{padding:21px 0}
+a{color:#096353;text-underline-offset:4px;font-weight:650}
+nav a{padding:8px}
+h1,h2,h3,p{margin:0 0 10px}
+h1{font-size:clamp(30px,5vw,49px);line-height:1.25;letter-spacing:.03em}
+h2{line-height:1.4;font-size:1.54rem;margin-top:34px}
+h3{font-size:1.25rem}
+.hero,article,details,.bar{border:1px solid #d4ded3;background:white;border-radius:18px;padding:clamp(16px,3vw,28px)}
+.hero{background:#103e37;color:white;padding:clamp(22px,5vw,48px);border:none}
+.hero p:first-child, .hero a{color:#ffdb8b}
+.hero p:first-child{font-weight:700;letter-spacing:.08em}
+.hero a{display:inline-block;margin:8px 22px 0 0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
+.tag{display:inline-block;background:#ddf2e6;padding:3px 12px;border-radius:10px;font-weight:700;margin-bottom:12px}
+.warn{background:#ffedc1;color:#693712}
+ol,ul{padding-left:1.4em;margin:0}
+li+li{margin-top:8px}
+.done{border-left:6px solid #15705a}
+button,.button,select{font:inherit;min-height:48px;border:1px solid #126456;border-radius:12px;padding:10px 15px;background:#fff;color:#104f43}
+button,.button{cursor:pointer;font-weight:700;background:#116556;color:white;text-align:center;text-decoration:none}
+.button{display:block;margin:14px 0}
+button:hover,.button:hover{background:#08453c}
+:focus-visible{outline:3px solid #e99c1a;outline-offset:3px}
+details{margin-top:12px;padding:0 18px}
+summary{cursor:pointer;padding:15px 0;font-weight:700}
+details>p:last-child,details>ol{padding-bottom:18px}
+small{display:block;color:#445f58;font-size:.94rem}
+code{font-size:.94em}
+.bar{margin:18px 0;background:#e8f3ea}
+progress{display:block;width:100%;height:16px;accent-color:#136455;margin:10px 0}
+label{display:grid;grid-template-columns:minmax(0,1fr) 118px;align-items:center;gap:14px;padding:14px 0;border-top:1px solid #d4ded3}
+label strong{color:#126456;margin-right:8px}
+select{width:100%;padding:6px}
+[data-state="異常"]{background:#ffebe2;color:#90240a}
+[data-state="通過"]{background:#e3f5e6}
+footer{margin-top:32px;border-top:1px solid #d4ded3}
+@media(max-width:740px){.grid{grid-template-columns:1fr}nav a{padding:6px 0}header{font-size:16px}label{grid-template-columns:minmax(0,1fr) 92px;gap:8px}.bar button{width:100%}}
+@media print{body{background:white;font-size:11pt}.hero{background:white;color:#163e36}.hero a,nav,button{display:none}label,article{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><a href="https://kamiyu94.github.io/pos-v2/">沛鼎麵線 ／ 門市手冊</a><nav><a href="#scope">功能進度</a><a href="#downloads">下載更新</a><a href="#field">實機驗收</a></nav></header>
+<main>
+<section class="hero">
+<p>隔離測試版　／　ERP 0.22.2 ＋ POS 0.4.5 TEST</p>
+<h1>先更新 ERP，再更新 POS</h1>
+<p>用 Windows 筆電下載兩份檔案。ERP 要全部解壓縮，POS 要保留 ZIP 原檔。只使用測試帳本、測試訂單及模擬款項。</p>
+<a href="#downloads">前往兩個下載按鈕 ↓</a><a href="#field">已更新，開始驗收 ↓</a>
+</section>
+<h2 id="scope">這次完成哪些功能？</h2>
+<article class="done">
+<span class="tag">已完成開發及自動測試</span>
+<ul>
+<li><b>班次交接與跨午夜</b>　開班帶入前班保留零用金，逐面額核對。跨午夜仍算開班當天，出餐記錄與報表可切換「今天」及「本班營業日」。</li>
+<li><b>跨班退款</b>　可查已關帳的原單，依整份餐點連同加料退款。保留原班，退款記在新班。核准與交付分兩步，未退現會阻擋盤點。</li>
+<li><b>ERP 補做耗用</b>　店主逐次、逐份決定有沒有多用食材。選擇額外一份會按原配方及客製內容核對耗用，不多算一筆收入。</li>
+<li><b>TEST 例外關帳</b>　店主核准且 ERP 驗證完整就能依交易入帳。現金和銀行各列差額，不能互相抵銷，也不改營業淨額。</li>
+<li><b>班次回條</b>　測試 ERP 可下載簽章回條，POS 驗證後分開顯示帳務、庫存的處理結果。</li>
+</ul>
+</article>
+<div class="grid">
+<article><span class="tag warn">尚未實作</span><h3>這些情況還要人工處理</h3>
+<p>尚無通用異常核帳功能。遇到配方中途改變、找不到原始資料等無法補登的待查單，保留畫面與原平板，聯絡 Kris。不要重收、刪單或清除 Chrome 資料。</p>
+<p>銀行尚未自動串接。轉帳仍須人工核對。兩套系統仍用 ZIP 和 JSON 交換檔案，沒有自動同步。這版尚未切換正式營運。</p></article>
+<article><span class="tag warn">待門市實機驗收</span><h3>請用 Windows 和兩台 Android 測</h3>
+<p>確認實際更新及備份、兩台平板提示音、鎖屏喚醒、斷線重連、雙機同時操作與尖峰 19 單。再核對跨午夜、裝置時間偏差、同號跨班退款及抽屜交付。</p>
+<p>開發機已做更新與復原演練。現場結果請在下方逐項登記，未測項目先留白。</p></article>
+</div>
+<details><summary>從 0.4.3 直接更新？這些 0.4.4 功能也會一起帶入</summary>
+<p>店主在「菜單 → 免費加量設定」只勾選允許免費加量的配料。主料加量走付費。未涉及本單的其他配料異動不再卡住離線單。若只調價，店主可核對原價後補登。更改配方或售價前請先讓收銀平板上線並完成同步。</p>
+<p>「設定」可更改密碼。每台平板可各自試聽、調整通知與收銀音量、選內建音效或自訂音檔。廚房可收合基本配方，補做分次顯示。報表新增商品規格、銷量與加料明細，關帳逐面額核對取款數量。</p></details>
+<h2 id="downloads">兩份更新檔，依序操作</h2>
+<p>請先登入 Kris 已開放下載的 Google 帳號。若顯示需要權限，先核對帳號。版本不在下列範圍時先停下來，請 Kris 核對。</p>
+<p><b>動手前</b>　確認兩台平板在線。處理草稿、待傳單、待查單、待退現和未出餐訂單，完成轉帳核對、關帳。暫停操作，備份測試 ERP 與 POS。備份失敗請勿更新。</p>
+<div class="grid">
+<article><span class="tag">01　全部解壓縮</span><h3>ERP 0.22.1 → 0.22.2</h3>
+<small>沛鼎ERP_v0.22.1升級v0.22.2.zip</small>
+<a class="button" rel="noopener noreferrer" target="_blank" href="https://drive.google.com/file/d/1cWOS75qz-ISAJtBH-pYePn-ub0Dc5W_y/view?usp=drivesdk">下載 ERP 0.22.2 ↗</a>
+<ol><li>在 Windows 對 ZIP 按右鍵「全部解壓縮」，放進新的空資料夾，勿覆蓋原安裝目錄。</li>
+<li>雙擊「開始更新.bat」一次，等候完成。「先檢查ERP.bat」只檢查版本。</li>
+<li>雙擊「檢查更新結果.bat」。開啟「更新檢查結果.txt」，確認 v0.22.2、程式核對成功及服務一致。重新登入，再核對舊資料。</li></ol></article>
+<article><span class="tag">02　保留 ZIP 原檔</span><h3>POS 0.4.3 或 0.4.4 → 0.4.5</h3>
+<small>pos-test-0.4.5.zip</small>
+<a class="button" rel="noopener noreferrer" target="_blank" href="https://drive.google.com/file/d/1kitsHfctUC-7jKcOpSH35omldjhpyqkM/view?usp=drivesdk">下載 POS 0.4.5 TEST ↗</a>
+<ol><li>可直接升級。請勿解壓縮、重新壓縮或下載 GitHub 原始碼代替。</li>
+<li>確認「沛鼎測試 - 備份 POS」已成功，雙擊桌面「沛鼎測試 - 更新 POS」，選取原始 ZIP。</li>
+<li>等筆電顯示成功，收銀與廚房都按「重新載入」，核對菜單、歷史訂單與前班留存。請勿重新初始化。</li></ol></article>
+</div>
+<p>更新失敗、版本不符或平板沒有新版提示時，請保留原檔、錯誤畫面與檢查結果，先聯絡 Kris。</p>
+<details><summary>維護人員核對檔案用的 SHA-256</summary><p>ERP 更新包使用 Git 版本與檔案雜湊核對。<br><code>2c09083c3a2c1a21c99b0bcbac65f5981593197f206497a4ad040cd8268ae4d7</code></p><p>POS ZIP 使用原發行金鑰簽署。<br><code>cc24ae83b5d466d28efcae16a3d3422bfec5b84531e5a61bfc092b21a9a0633d</code></p></details>
+<h2>更新後先試這三件事</h2>
+<article><ol>
+<li><b>交班</b>　先數抽屜，再比對開班帶入的面額。改過數量要重新勾選確認。跨午夜不用重開班。</li>
+<li><b>測一筆跨班退款</b>　新班盤點前，在「出餐記錄」選原單日期與班次，核對單號、餐點與加料。按「跨班退款 → 退款試算」，填原因並由店主核准。轉帳也用現金退，原轉帳金額不變。模擬交付後才按「確認退現 → 已交付現金」。斷線重連先查是否已交付，勿重退。</li>
+<li><b>核對兩套系統</b>　從 POS 報表下載每班 ZIP，先原班再退款班。到 TEST ERP「點餐關帳匯入」逐份選「無額外耗用」或「額外耗用一份」，再預覽確認。首次由維護人員<a href="https://kamiyu94.github.io/pos-v2/pos-v2-install-guide.html#phase-4">設定驗簽公鑰</a>。每班下載簽章回條 JSON 回到 POS「報表 → 匯入 ERP 簽章回條」。若庫存待核對，回 ERP 處理後再下載新回條。</li>
+</ol></article>
+<h2 id="field">實機驗收清單</h2>
+<p>第一次使用可先看<a href="https://kamiyu94.github.io/pos-v2/emily-pos-test-guide.html">新版截圖與 18 項基本操作</a>。以下 60 項另存於這台裝置的瀏覽器。建議用同一台平板逐組記錄，先做 A，再由兩人分工驗收。若有異常，另附測試編號、班次、單號、時間和兩端截圖。</p>
+<div class="bar"><div class="row"><b id="count" role="status">尚未登記</b><button id="save" type="button">匯出驗收結果 .txt</button></div>
+<progress value="0" max="60" aria-label="已測項數"></progress><small id="info">只保留本機結果，不會自動傳送。測完請匯出交給 Kris。</small></div>
+<div id="groups"></div><noscript>請啟用瀏覽器 JavaScript 才能記錄驗收結果。</noscript>
+</main>
+<footer><a href="#field">回到匯出結果 ↑</a><a href="#downloads">回到下載 ↑</a><a href="https://kamiyu94.github.io/pos-v2/">所有手冊</a></footer>
+<script>
+const groups = [
+ ['點餐與雙機分工',[
+ '逐項客製｜核對 ERP 配方。醬料有四種選擇，未授權配料不可免費加量。大腸麵線若無烏醋配方，畫面應無烏醋。',
+ '一碗選兩種付費加料｜核對加價與廚房卡片。展開及收合配方時仍看得到客製。',
+ '按「再一份」｜兩份加料與金額相同，修改其中一份不連動。',
+ '取消含加料餐點｜退款含該份的加料費，其他餐點不變。',
+ '收銀先按飲品完成｜麵線仍由廚房製作，不能提前出餐。',
+ '廚房先完成｜前台收到一次聲音與文字提醒，飲品完成後才可出餐。',
+ '核對操作用語｜按鈕、通知、記錄和報表都用「出餐」。',
+ '轉帳金額相符及不符各試一次｜查得到核對與差額核准紀錄。',
+ '比對商品日報｜商品、規格、數量、加料與淨額能對回訂單。']],
+ ['連線與裝置復原',[
+ '點餐途中關收銀 Wi-Fi｜保留草稿，用測試現金離線收款，重連只入帳一次。',
+ '關閉廚房 Wi-Fi｜收銀仍可接單。確定餐點做好後，從「店主應急」填原因與密碼代完成。',
+ '廚房重新連線｜取得最新進度，不重做已完成餐點。',
+ '收款送出時斷線｜重連後先核對待傳和待查，不重收、不重複入帳。',
+ '廚房按完成時斷線｜重連核對兩端進度與通知，只有未完成才重試。',
+ '重新整理兩台平板｜已付款訂單保留，待傳資料仍能核對。',
+ '鎖屏後喚醒｜新訂單、補做和待退現都能恢復。試聽通知與收銀音效。',
+ '安全重啟測試主機｜記錄 Windows 版本與更新後版號。確認備份成功、原資料及未結單仍在。',
+ '重啟測試路由器｜兩台重連後進度一致，沒有多單或漏單。',
+ '只中斷外網｜保留店內 Wi-Fi，雙機仍可點餐、製作和出餐。']],
+ ['雙人尖峰試跑',[
+ '連收 5 筆純麵線｜比對單號及製作順序。',
+ '再收 5 筆麵線搭飲品｜交替由廚房或前台先完成。',
+ '再收 2 筆純飲品｜由前台完成及出餐，廚房不收到製作單。',
+ '再收 3 筆多碗客製｜每碗客製不同，逐碗核對。',
+ '再收 2 筆付費加料｜核對明細與合計。',
+ '第 18 筆部分取消｜只退指定品項，其餘可繼續製作。',
+ '第 19 筆整單取消｜核對停做與退現，兩端都清除待辦。',
+ '從已出餐訂單補做一次｜共 19 筆訂單、1 次補做。核對沒有漏單、重複提醒或增加營收。']],
+ ['退款、補做與同時操作',[
+ '快速連按確認收款｜只成立一筆交易。',
+ '再次查看相同退款｜已退的餐點不能再退，抽屜只扣一次。',
+ '做好但未出餐時取消｜原製作完成與退款記錄都可追查。',
+ '出餐後退其中一份｜核對原交易、退款餐點及金額。',
+ '同單補做多次｜次數、發起與完成時間、原因、餐點及出餐時間都有記錄。',
+ '補做後再退款｜退款不超過原單可退金額。',
+ '嘗試補做已退款餐點｜不能再次派工。',
+ '收銀取消與廚房完成同時操作｜收到更新提示先看最新狀態，兩端結果一致。',
+ '補做客製品｜原客製、加料、備註與製作分工保留。',
+ '同號跨班退轉帳原單｜核准後鎖屏、斷線再連回。確認班次、待退現與實際交付，原班不變，新班退現一次。']],
+ ['開班、盤點與跨日',[
+ '再開班｜只帶入前班留存，改面額後要再勾選確認。',
+ '正常關帳｜初點前看不到應有現金。核對相符、逐面額留存、取出數量與總額。',
+ '仍有訂單未完成｜關帳受阻，回到出餐進度處理。',
+ '尚有待退現｜核對提示與金額，交付前無法盤點。',
+ '有轉帳未核對｜先逐筆核對才完成結算。',
+ '銀行入帳不符｜核對短少或溢收，須填原因並由店主核准。',
+ '現金多 100 元、銀行少 100 元｜分別核准，例外關帳，兩者不抵銷。',
+ '同日多班｜各班淨額合計等於全日，開班零用金不計營收。',
+ '跨午夜收款及出餐｜比較主機與兩台平板時間，記錄偏差。切換今天與本班營業日，只計入開班日一次。',
+ '零交易關帳｜營收為零，留存與取出相符。',
+ '再查剛關的班次｜沒有重複關帳或重複計入報表。']],
+ ['TEST ERP 匯入與回條',[
+ '預覽原始測試批次｜使用原本 9 單案例時，核對 27 份明細。自建案例請以實際單據比對。',
+ '重選相同 ZIP｜營收、銷量和耗用都不重複。',
+ '比對商品規格｜原案例有效小碗 3、大碗 10、飲品 7，共 20 份。',
+ '另建加料訂單｜加料品項、數量、金額和耗用對照一致。',
+ '查取消品項｜原案例 7 份取消不計有效銷量。製作及出餐狀態看事件，原始快照保留下單內容。',
+ '查轉帳後部分退現｜例如收 255 元退 55 元，銀行仍為 255 元，淨額 200 元。',
+ '同單測漏做與製作錯誤｜逐次逐份依實況選耗用，額外耗用只計指定份數，營收不變。',
+ '核對配方及包材｜檢查商品版本、客製、單位及庫存待核對項目。',
+ '匯入例外關帳｜原案例溢收 100 元仍為淨額 1,140 元。另測現金與銀行反向差額獨立列示。',
+ '下載 ERP 簽章回條並匯入 POS｜對應班次驗證成功，分看帳務及庫存結果。',
+ '原班先於退款班匯入｜檢查跨班退款及跨午夜營業日，不重計成交。',
+ '確認環境隔離｜全程只用 TEST 帳本與測試 ERP，勿上傳正式交易。']]
+]
+const root=document.querySelector('#groups'), key='peiding-field-045', flags=['未測','通過','異常']
+let saved={}
+function warn(){document.querySelector('#info').textContent='瀏覽器無法保留進度，請在離開前匯出文字檔。'}
+try{saved=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch{warn()}
+const items=[]
+groups.forEach(([name,tests],i)=>{
+  const group=document.createElement('details'),summary=document.createElement('summary')
+  group.open=i===0
+  group.append(summary)
+  root.append(group)
+  tests.forEach((spec,j)=>{
+    const id='ABCDEF'[i]+String(j+1).padStart(2,'0')
+    const [topic,check]=spec.split('｜'),line=document.createElement('label'),choice=document.createElement('select')
+    line.innerHTML='<span><strong>'+id+'</strong>'+topic+'<small>'+check+'</small></span>'
+    for(const flag of flags)choice.add(new Option(flag,flag))
+    choice.value=flags.includes(saved[id])?saved[id]:flags[0]
+    choice.setAttribute('aria-label',id+' '+topic)
+    choice.addEventListener('change',()=>{
+      update()
+      try{localStorage.setItem(key,JSON.stringify(Object.fromEntries(items.map(x=>[x.id,x.choice.value]))))}catch{warn()}
+    })
+    line.append(choice)
+    group.append(line)
+    items.push({id,topic,choice,summary,i,name})
+  })
+})
+function result(){
+ const counts=flags.map(flag=>items.filter(x=>x.choice.value===flag).length)
+ return '已測 '+(counts[1]+counts[2])+' / '+items.length+'　通過 '+counts[1]+'　異常 '+counts[2]+'　未測 '+counts[0]
+}
+function update(){
+ for(const x of items){
+  x.choice.dataset.state=x.choice.value
+  const scope=items.filter(y=>y.i===x.i)
+  x.summary.textContent=x.id[0]+'　'+x.name+'　'+scope.filter(y=>y.choice.selectedIndex).length+' / '+scope.length
+ }
+ document.querySelector('#count').textContent=result()
+ document.querySelector('progress').value=items.filter(x=>x.choice.selectedIndex).length
+}
+update()
+document.querySelector('#save').onclick=()=>{
+ const lines=['沛鼎門市實機驗收｜ERP 0.22.2 × POS 0.4.5 TEST',new Date().toLocaleString('zh-TW'),result(),...items.map(x=>x.id+'　'+x.choice.value+'　'+x.topic)]
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/plain;charset=utf-8'}))
+ a.download='沛鼎門市實機驗收-0.4.5.txt'
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+}
+</script>
+</body>
+</html>

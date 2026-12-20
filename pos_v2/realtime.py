@@ -2,7 +2,6 @@
 
 import asyncio
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid5
 
 from fastapi.concurrency import run_in_threadpool
@@ -10,7 +9,7 @@ from fastapi.responses import StreamingResponse
 
 from .auth import current, token_hash
 from .catalog import SaleMenus, catalog, hidden_skus, recipe_labels, settle_cutovers
-from .contracts import DomainError, digest
+from .contracts import DomainError, digest, parse_json
 from .db import connection, now
 from .ledger import read_events
 from .orders import (
@@ -18,10 +17,12 @@ from .orders import (
     ingredient_options,
     ingredient_policy,
     preparation_status,
+    prior_orders,
     project,
+    refund_label,
     unchecked,
 )
-from .shifts import _approval, _balance, bank_balance
+from .shifts import _approval, _balance, bank_balance, business_day, last_closing, opening_token
 
 
 def terminal(db, actor):
@@ -141,7 +142,80 @@ def _shift_orders(db, shift_id, history, owner, *, record=False):
 
 
 def today():
-    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+    return business_day(now())
+
+
+def shift_number(db, sid):
+    return db.execute(
+        """SELECT count(*) FROM shifts s JOIN shifts target
+           ON s.business_date=target.business_date AND s.first_seq<=target.first_seq
+           WHERE target.id=?""",
+        (sid,),
+    ).fetchone()[0]
+
+
+def _cross_refunds(db, events, owner):
+    sales = prior_orders(db, events)
+    deliveries = {
+        e["payload"]["refund_id"]: e["occurred_at"]
+        for e in events
+        if e["event_type"] == "refund_delivered"
+    }
+    for e in events:
+        if e["event_type"] != "refund_approved" or not e["original_event_id"]:
+            continue
+        row = sales[e["entity_id"]]
+        p = e["payload"]
+        calc = p["calculation"]
+        entry = {
+            "original_day": e["original_sale_business_date"],
+            "original_number": shift_number(db, row["original_shift_id"]),
+            "number": row["number"],
+            "order_id": row["id"],
+            "amount_minor": calc["refund_minor"],
+            "at": e["occurred_at"],
+            "delivered_at": deliveries.get(p["refund_id"]),
+            "items": [
+                refund_label(i)
+                for i in row["order"]["items"]
+                if i["item_instance_id"] in p["item_ids"]
+            ],
+        }
+        if owner:
+            entry.update(reason=calc["decision_note"], refund_id=p["refund_id"])
+        yield entry
+
+
+def _later_refunds(db, shift, orders, owner):
+    # Attach a reference to subsequent returns, never change amounts at the old cutoff.
+    refunds = {}
+    for (body,) in db.execute(
+        """SELECT r.body_json FROM events sale JOIN events r ON r.entity_id=sale.entity_id
+           WHERE sale.event_seq BETWEEN ? AND ? AND sale.event_type='order_placed'
+           AND r.event_seq>? AND r.event_type IN ('refund_approved','refund_delivered')
+           ORDER BY r.event_seq""",
+        (shift["first_seq"], shift["last_seq"], shift["last_seq"]),
+    ):
+        event = parse_json(body)
+        p = event["payload"]
+        order = orders[event["entity_id"]]
+        if owner:
+            order["refund_revision"] = event["entity_revision"]
+        if event["event_type"] == "refund_approved":
+            entry = {
+                "day": event["business_date"],
+                "shift": shift_number(db, event["shift_id"]),
+                "amount_minor": p["calculation"]["refund_minor"],
+                "item_ids": p["item_ids"],
+                "at": event["occurred_at"],
+                "delivered_at": None,
+            }
+            if owner:
+                entry["reason"] = p["calculation"]["decision_note"]
+            order.setdefault("later_refunds", []).append(entry)
+            refunds[p["refund_id"]] = entry
+        else:
+            refunds[p["refund_id"]]["delivered_at"] = event["occurred_at"]
 
 
 def _record_shift(db, shift, number, owner, cashier):
@@ -186,13 +260,21 @@ def _record_shift(db, shift, number, owner, cashier):
         key: sum(e["effects"][key + "_delta_minor"] for e in events)
         for key in ("cash", "bank", "revenue")
     }
-    totals["refund"] = sum(o["refunded_minor"] for o in orders)
-    totals["pending"] = sum(o["reserved_minor"] for o in orders)
+    if shift["last_seq"] is not None:
+        _later_refunds(db, shift, by_id, owner)
+    cross = list(_cross_refunds(db, events, owner))
+    totals["refund"] = sum(
+        e["payload"]["movement"]["amount_minor"]
+        for e in events
+        if e["event_type"] == "refund_delivered"
+    )
+    totals["pending"] = sum(e["effects"]["refund_payable_delta_minor"] for e in events)
     return {
         "id": shift["id"],
         "number": number,
         "closed": shift["last_seq"] is not None,
         "orders": orders[::-1],
+        "cross_refunds": cross,
         "totals": totals,
     }
 
@@ -298,16 +380,26 @@ def state(path, token):
             result["expires_at"] = db.execute(
                 "SELECT expires_at FROM sessions WHERE token_hash=?", (token_hash(token),)
             ).fetchone()[0]
-            last = db.execute(
-                "SELECT id FROM shifts WHERE last_seq IS NOT NULL ORDER BY last_seq DESC LIMIT 1"
-            ).fetchone()
-            result["last_closed_id"] = last[0] if last else None
+            last = last_closing(db)
+            result["last_closed_id"] = last["id"] if last else None
+            if shift:
+                result["shift_number"] = shift_number(db, shift["id"])
+            else:
+                result["opening"] = {
+                    "token": opening_token(result["today"], last),
+                    "previous_day": last["business_date"] if last else None,
+                    "retained": parse_json(last["retained"]) if last else [],
+                }
         if shift:
             history = read_events(db, shift["first_seq"] - 1)
             result["orders"] = _shift_orders(db, shift["id"], history, owner)
             result["counted"] = any(e["event_type"] == "cash_counted" for e in history)
             if owner:
                 result["bank_reconciliation"] = bank_balance(history)
+                if sum(e["effects"]["refund_payable_delta_minor"] for e in history):
+                    result["pending_cross"] = [
+                        r for r in _cross_refunds(db, history, True) if not r["delivered_at"]
+                    ]
             if owner and result["counted"]:
                 count, _, expected, delta = _balance(history)
                 result["balance"] = {

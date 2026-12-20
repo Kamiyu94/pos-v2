@@ -112,12 +112,14 @@ export async function remember(s, confirmState) {
     prior?.actor.id === actor.id && prior.expires_at === expires_at ? prior.tag : crypto.randomUUID()
   const snapshot = {
     tag, actor, shift_id, menu, addons, counted, expires_at, cursor: s.cursor,
+    shift_day: s.shift_day, today: s.today,
     ingredient_policy_version: s.ingredient_policy_version, hostOffset: s.hostOffset,
   }
   if (
     prior?.frozen ||
     prior?.tag !== tag ||
     prior.cursor !== s.cursor ||
+    prior.today !== s.today || prior.shift_day !== s.shift_day ||
     prior.ingredient_policy_version !== s.ingredient_policy_version ||
     Math.abs((prior.hostOffset || 0) - (s.hostOffset || 0)) > 100 ||
     JSON.stringify(prior.menu) !== JSON.stringify(menu)

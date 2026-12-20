@@ -116,6 +116,7 @@ def ingredient_workflow(p, url, folder, erp, *, combinations=False):
         small = p.locator(".product").filter(has_text="$65")
         small.wait_for()
         version = state()["ingredient_policy_version"]
+        shift_day = state()["shift_day"]
         p.evaluate("navigator.serviceWorker.ready")
         if error == "tabs":
             other = ctx.new_page()
@@ -125,6 +126,7 @@ def ingredient_workflow(p, url, folder, erp, *, combinations=False):
         p.locator("#sync").filter(has_text="僅收現金").wait_for()
         p.reload()
         p.locator("#sync").filter(has_text="僅收現金").wait_for()
+        p.locator("#overnight").filter(has_text=shift_day).wait_for()
         small.click()
         click("客製")
         p.locator("#fields label").filter(has_text="蔥花").locator("select").select_option("extra")
@@ -733,7 +735,80 @@ def shifts(p, url, folder, erp):
     )
 
 
+def signed_receipt_scenario():
+    import base64
+
+    from pos_v2 import archive, auth
+    from pos_v2.__main__ import server_options
+    from pos_v2.catalog import apply_menu
+    from pos_v2.contracts import canonical
+    from pos_v2.db import connection
+    from pos_v2.shifts import Shift
+
+    def setup(path, url):
+        with connection(path, write=True) as db:
+            archive.prepare(db)
+            token = auth.login(db, "owner", PASSWORD, None)
+        apply_menu(path, token, canonical(erp.doc))
+        shift = Shift(path, token, uid(), uid())
+        shift.open(uid(), {10000: 1})
+        oid = uid()
+        shift.pay_cash(uid(), oid, [erp.variants[0]["id"]], 10000)
+        shift.complete(uid(), oid)
+        shift.handover(uid(), oid)
+        shift.count(uid(), {10000: 2}, pending=0)
+        shift.approve(uid(), "額外現金", PASSWORD)
+        shift.close(uid(), {}, pending=0, exception=True, password=PASSWORD)
+        content = base64.b64encode(archive.download(path, token, shift.id)).decode()
+
+        def send(**data):
+            return erp.service.import_pos_package(erp.admin, dict(content=content, **data))
+
+        send(action="register", confirmed=True, environment="test", reason="隔離測試")
+        saved = send(action="commit", token=send()["token"], confirmed=True)
+        ref = {k: saved[k] for k in ("source", "batch")}
+        public = erp.service.pos_receipt(erp.admin, ref, setup=True)
+        trust = path.parent / "erp-trust.json"
+        trust.write_bytes(canonical(public))
+        receipt.update(erp.service.pos_receipt(erp.admin, ref))
+        return server_options(path, url, trust)["app"]
+
+    def upload(browser, url, folder):
+        with browser.new_context(
+            ignore_https_errors=True, has_touch=True, viewport={"width": 1100, "height": 800}
+        ) as ctx:
+            p = ctx.new_page()
+            p.set_default_timeout(10000)
+            p.goto(url)
+            enter_password(p, PASSWORD)
+            button(p, "登入").click()
+            button(p, "報表").click()
+            button(p, "匯入 ERP 簽章回條").click()
+            p.locator("input[name=file]").set_input_files(
+                {
+                    "name": "receipt.json",
+                    "mimeType": "application/json",
+                    "buffer": canonical(receipt),
+                }
+            )
+            button(p, "驗證回條").click()
+            p.locator(".shift-report > summary").click()
+            status = p.get_by_text("ERP 帳務 已入帳 · 庫存 待核對")
+            status.wait_for()
+            status.scroll_into_view_if_needed()
+            p.screenshot(path=folder / "pos-receipt.png")
+            print(
+                "PASS real TEST ERP receipt, station trust file, posted finance and pending inventory"
+            )
+
+    with tempfile.TemporaryDirectory() as temp, pytest.MonkeyPatch.context() as mp:
+        receipt = {}
+        erp = synthetic_erp(Path(temp), mp)
+        main(upload, factory=setup)
+
+
 if __name__ == "__main__":
+    signed_receipt_scenario()
     main(partial(scenario, run=ingredient_workflow))
     main(partial(scenario, run=partial(ingredient_workflow, combinations=True)))
     main(scenario, deployment)

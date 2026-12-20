@@ -17,6 +17,9 @@ import {
   config,
   manageMenu,
   board,
+  pendingReturns,
+  refundableLines,
+  extra,
   records,
   recordList,
   remakeForm,
@@ -63,7 +66,8 @@ const messages = {
   INGREDIENT_PAID: '此配料未開放免費加量，請核對菜單設定與付費加料',
   ADDON_INVALID: '加料不適用或已變更，請重新點選',
   FALLBACK_REASON_REQUIRED: '請填寫代完成原因',
-  ERP_KEY_NOT_CONFIGURED: '尚未設定 ERP 驗章公鑰',
+  ERP_KEY_NOT_CONFIGURED: '請維護人員安裝 ERP 驗簽公鑰並重啟 POS',
+  RECEIPT_OUTDATED: '已有較新的回條，請至 ERP 重新下載',
   EXPORT_NOT_FOUND: '找不到對應的 ERP 匯出批次',
   LOGIN_FAILED: '密碼不正確，請重新輸入',
   LOGIN_REQUIRED: '請重新登入',
@@ -78,6 +82,7 @@ const messages = {
   MENU_SELECTION_STALE: '菜單已更新，請返回重新勾選。',
   SKU_UNAVAILABLE: '品項已移除，請重新查看菜單。',
   MENU_RESET_STALE: '菜單或班次已變更，請返回重新核對。',
+  OPENING_CHANGED: '營業日或前班已變更。請返回並重新開啟「輸入開班現金」核對。',
   SHIFT_EXISTS: '目前已有班次，請先完成關帳。',
   MENU_INVALID: '菜單格式有誤',
   BANK_MISMATCH: '轉帳金額或末碼不符，請重新核對',
@@ -106,6 +111,9 @@ const messages = {
   RECOUNT_LIMIT: '本班已覆點一次',
   RETENTION_INVALID: '保留數量超過實盤數量',
   REFUND_UNAVAILABLE: '本次退款已處理或紀錄有異動，請返回核對',
+  REFUND_ITEMS_INVALID: '品項已退或無法退款，請重新核對原單',
+  REFUND_MISMATCH: '請核對退款金額並填寫原因',
+  ORDER_BUSY: '這張單還有退款或補做進行中，請先完成',
 }
 function notice(text) {
   const el = $('#notice')
@@ -322,6 +330,7 @@ function signedOut() {
   queued = null
   reportData = null
   $('#sync').hidden = true
+  $('#overnight').hidden = true
   live = false
   modal.close()
   $('nav').innerHTML = ''
@@ -364,6 +373,10 @@ function tools() {
 function render() {
   if (!state) return
   const s = state
+  const overnight = $('#overnight')
+  overnight.hidden = !s.shift_day || (!offline && s.shift_day === s.today)
+  overnight.textContent = overnight.hidden ? '' :
+    `${offline ? '離線' : '已跨午夜'} · 本班營業日 ${s.shift_day}，關帳前的訂單都歸本班`
   const ready = s.orders.filter((o) => o.status === 'ready' && !o.refund_pending).length
   const tabs = owner
     ? [
@@ -378,7 +391,7 @@ function render() {
         ['menu', '售完管理'],
       ]
   $('nav').innerHTML = tabs
-    .map(([key, label]) => btn('tab', label, key === tab ? 'on' : '', key))
+    .map(([key, label]) => btn('tab', label, key === tab ? 'on' : '', key, busy))
     .join('')
   tools()
   const hold = queued?.filter((r) => r.status === 'quarantined').length
@@ -411,7 +424,7 @@ function render() {
     main.innerHTML = `<section class="panel stack login"><h1>尚未開班</h1>${owner ? btn('open', '輸入開班現金', 'primary') : '請等候收銀台開班'}${tab === 'board' ? btn('history', '出餐記錄') : ''}${owner && s.last_closed_id ? btn('export', '匯出本班 ERP 關帳檔（ZIP）', '', s.last_closed_id) : ''}</section>`
   else if (tab === 'close' || (s.counted && tab === 'sale')) main.innerHTML = closing()
   else if (tab === 'sale') main.innerHTML = register(s, cart, expandedCategories)
-  else main.innerHTML = board(s, owner)
+  else main.innerHTML = board(s, owner, offline)
   for (const d of main.querySelectorAll('details[data-fold]')) d.open = opened.has(d.dataset.fold)
 }
 async function local() {
@@ -582,6 +595,7 @@ modal.onclose = () => {
 async function run(fn) {
   if (busy) return
   busy = true
+  for (const button of document.querySelectorAll('nav button')) button.disabled = true
   $('#yes').disabled = $('#back').disabled = true
   try {
     await fn()
@@ -596,6 +610,7 @@ async function run(fn) {
     await refresh()
   } finally {
     busy = false
+    for (const button of document.querySelectorAll('nav button')) button.disabled = false
     $('#yes').disabled = $('#back').disabled = false
   }
 }
@@ -788,6 +803,7 @@ function closing() {
       '尚有 ' + queued.length + ' 筆未同步或待查。' + btn('tab', '檢視未同步訂單', 'primary', 'sync'),
     )
   if (offline) return panel('請連線後再盤點與關帳。')
+  if (state.pending_cross?.length) return panel(pendingReturns(state, offline))
   if (cart.length || waiting.length)
     return panel(
       (cart.length
@@ -858,7 +874,11 @@ function countDialog(action) {
     closing = action === 'close',
     exception = !!(b?.difference_minor || state.bank_reconciliation?.difference_minor)
   const ref = command()
-  if (action === 'open') ref.shift_id = uuid()
+  const opening = action === 'open'
+  if (opening && !state.opening) throw new Error('主機的開班資料尚未就緒，請連線後重新載入。')
+  const retained = opening ? state.opening.retained.filter(d => d.count) : []
+  const prior = retained.reduce((sum, d) => sum + d.denomination_minor * d.count, 0)
+  if (opening) Object.assign(ref, { shift_id: uuid(), opening_token: state.opening.token })
   if (closing) Object.assign(ref, { count_id: b.count.count_id, bank_check_id: state.bank_reconciliation.check_id, exception })
   const heading = {
     open: '開班現金',
@@ -868,10 +888,13 @@ function countDialog(action) {
   }[action]
   ask(
     heading,
-    '<p>' +
-      (closing ? '請輸入各面額留存數量，其餘取出。' : '請輸入各面額數量，未填視為 0。') +
-      '</p>' +
-      counts(closing ? b.count.denominations : null) +
+    (opening ? `<section class="opening-summary">
+      <strong>本班營業日 ${esc(state.today)}</strong>
+      ${state.opening.previous_day ? `<p>前班（${esc(state.opening.previous_day)}）留存 ${money(prior)}</p>` : ''}
+      ${prior ? '<p>已帶入前班數量，請依抽屜實點調整。</p>' : '<p>請輸入各面額數量，未填視為 0。</p>'}
+      </section>` : `<p>${closing ? '請輸入各面額留存數量，其餘取出。' : '請輸入各面額數量，未填視為 0。'}</p>`) +
+      counts(closing ? b.count.denominations : null, retained) +
+      (prior ? '<label class="check"><input id="handoff-confirm" type="checkbox" required>已核對本班各面額與開班金額</label>' : '') +
       (closing && exception ? password : ''),
     closing ? (exception ? '確認例外關帳' : '確認關帳') : '確認送出',
     async (f) => {
@@ -911,6 +934,14 @@ function countDialog(action) {
       }
       $('#subtotal').textContent = '保留零用金 ' + money(value) + ' · 取出 ' + pieces +
         ' 張／枚 · 總應取出金額 ' + money(b.count.total_minor - value)
+    } else if (prior) {
+      const delta = value - prior
+      const changed = retained.some(d => Number(form.elements.namedItem(String(d.denomination_minor / 100)).value) !== d.count)
+      const message = delta ? (delta > 0 ? '比前班多 ' : '比前班少 ') + money(Math.abs(delta))
+        : changed ? '總額相同，面額已調整' : '與前班留存相符'
+      $('#subtotal').textContent = '開班合計 ' + money(value) + ' · ' + message
+      $('#subtotal').classList.toggle('error', !!delta)
+      $('#handoff-confirm').checked = false
     } else $('#subtotal').textContent = '合計 ' + money(value)
   }
   $('.denoms').oninput = sum
@@ -931,28 +962,37 @@ function remake(o, ref) {
     form.elements.detail.required = other
   }
 }
-function refund(o) {
+function refund(o, original) {
   const ref = orderRef(o)
+  const source = original ? `原單 ${history.data.business_date} 第 ${original.number} 班 #${esc(o.number)}` : ''
+  if (original) {
+    ref.original_shift_id = original.id
+    ref.revision = o.refund_revision || o.revision
+  }
+  const lines = refundableLines(o)
+  const label = i => `${i.position}. ${esc(i.name)} · ${esc(i.size)}　${money(i.due_minor)}${extra(i) ? `<br><small>${esc(extra(i))}</small>` : ''}`
   ask(
-    '取消餐點 · #' + o.number,
-    o.lines
-      .filter((i) => !i.cancelled)
+    original ? '跨班退款' : '取消餐點 · #' + o.number,
+    (original ? `<p><b>${source}</b> · ${o.method === 'bank' ? '轉帳' : '現金'}</p>
+      <p>請勾選退現品項。原班關帳金額不變，本班退現時請從抽屜取款。</p>` : '') +
+    lines
       .map(
         (i) =>
-          `<label class="check"><input type="checkbox" name="items" value="${i.id}">${esc(i.name)} · ${esc(i.size)}　${money(i.due_minor)}</label>`,
+          `<label class="remake-choice"><input type="checkbox" name="items" value="${i.id}"><span>${label(i)}</span></label>`,
       )
       .join(''),
     '退款試算',
     async (f) => {
       const { command_id, ...quote } = ref
       quote.item_ids = f.getAll('items')
-      if (!quote.item_ids.length) throw new Error('請選擇要取消的餐點')
+      if (!quote.item_ids.length) throw new Error('請選擇要退款的品項')
       const q = await api('refunds/quote', quote)
+      const selected = lines.filter(i => quote.item_ids.includes(i.id))
       ask(
         '核准退現 ' + money(q.refund_minor),
-        '<p>取消後應收 ' +
-          money(q.remaining_due_minor) +
-          '。核准後請另行確認已退現。</p>' +
+        (original ? `<b>${source}</b>${selected.map(i => `<p>${label(i)}</p>`).join('')}
+          <p>退款列入 ${state.shift_day} 第 ${state.shift_number} 班。${o.method === 'bank' ? '原轉帳入帳不變，請退現金。' : ''}</p>` : '') +
+          `<p>退款後原單剩餘 ${money(q.remaining_due_minor)}。核准後請另行確認已退現。</p>` +
           reason +
           password,
         '店主核准',
@@ -1090,6 +1130,21 @@ async function showReport(day, shift) {
 async function click(action, id) {
   const [key, line] = id.split(':')
   const o = state.orders.find((x) => x.id === key)
+  if (action === 'refund-cross' || action === 'deliver-cross') {
+    if (!owner || offline || !state.shift_id || state.counted) throw new Error('請在連線且開班後、盤點前操作')
+    if (action === 'refund-cross') {
+      const shift = history?.data?.shifts.find(s => s.closed && s.orders.some(x => x.id === id))
+      if (!shift) throw new Error(messages.ORDER_CHANGED)
+      return refund(shift.orders.find(x => x.id === id), shift)
+    }
+    const r = state.pending_cross?.find(x => x.refund_id === id)
+    if (!r) throw new Error(messages.REFUND_UNAVAILABLE)
+    const body = { ...command(), order_id: r.order_id, refund_id: id }
+    return ask('確認已退現 ' + money(r.amount_minor),
+      `<b>原單 ${r.original_day} 第 ${r.original_number} 班 #${esc(r.number)}</b>
+       <p>${esc(r.items.join('、'))}</p><p>確定已將本班現金交給顧客？請勿重複交付。</p>`,
+      '已交付現金', () => write('refunds/deliver', body))
+  }
   if (action === 'sound') {
     if (!audio) throw new Error('此裝置無法播放音效')
     await audio.resume()
@@ -1122,12 +1177,13 @@ async function click(action, id) {
     return
   }
   if (action === 'history') {
-    if (!history) return openRecords()
+    if (!history) return openRecords(state.shift_day || '')
     history = false
     render()
     return
   }
   if (action === 'today') return openRecords()
+  if (action === 'active-day') return openRecords(state.shift_day)
   if (action === 'save') {
     const row = queued.find((r) => r.seq === Number(id))
     return download(
@@ -1176,9 +1232,12 @@ async function click(action, id) {
           const doc = await r.json()
           throw new Error(messages[doc.error] || '驗章失敗，請確認來源與批次')
         }
+        const result = await r.json()
         reportData = await fetchReport(reportData.business_date, reportData.shift_id)
         render()
-        notice('已驗證簽章與匯出批次')
+        notice([result.financial_state, result.inventory_state].includes('pending')
+          ? '回條已驗證，仍有待核對項目，請查看 ERP 匯入紀錄'
+          : '已驗證簽章與匯出批次')
       },
     )
   if (action === 'import') return importMenu()

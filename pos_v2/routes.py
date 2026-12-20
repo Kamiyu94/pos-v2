@@ -37,6 +37,10 @@ class Opening(Command):
     counts: dict[Annotated[str, Field(pattern=r"^[1-9][0-9]{2,5}$")], int]
 
 
+class OpenShift(Opening):
+    opening_token: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
 class Counting(Opening):
     pending: int | None
 
@@ -137,6 +141,7 @@ class Remake(Order):
 
 
 class Quote(Body):
+    original_shift_id: Id | None = None
     shift_id: Id
     order_id: Id
     revision: int = Field(ge=1)
@@ -340,9 +345,11 @@ def router(path: Path, erp_trust=None, *, check_attempts):
         return {"saved": True}
 
     @routes.post("/shifts/open")
-    def open_shift(request: Request, body: Opening):
+    def open_shift(request: Request, body: OpenShift):
         return station(request, body).open(
-            body.command_id, {int(k): v for k, v in body.counts.items()}
+            body.command_id,
+            {int(k): v for k, v in body.counts.items()},
+            expected_opening=body.opening_token,
         )
 
     @routes.post("/shifts/count")

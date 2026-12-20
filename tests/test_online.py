@@ -48,7 +48,7 @@ async def state(api):
 
 
 @pytest.fixture
-async def shop(database, erp):
+async def shop(database, erp, request):
     app = create_app(database, ORIGIN)
     async with client(app) as c, client(app) as k:
         await post(c, "login", username="owner", password=OWNER)
@@ -56,7 +56,18 @@ async def shop(database, erp):
         receipt = await post(c, "menu", **erp.doc)
         erp.service.menu_receipt(erp.admin, {"receipt": receipt})
         sid = uid()
-        opened = await post(c, "shifts/open", command_id=uid(), shift_id=sid, counts={"10000": 1})
+        if getattr(request, "param", None) == "yesterday":
+            from datetime import date, timedelta
+
+            day = (date.fromisoformat((await state(c))["today"]) - timedelta(days=1)).isoformat()
+            with patch("pos_v2.shifts.now", return_value=day + "T15:59:00+00:00"):
+                opened = await post(
+                    c, "shifts/open", command_id=uid(), shift_id=sid, counts={"10000": 1}
+                )
+        else:
+            opened = await post(
+                c, "shifts/open", command_id=uid(), shift_id=sid, counts={"10000": 1}
+            )
         menu = (await state(c))["menu"]
         lines = [{key: m[key] for key in ("sku_id", "catalog_version_id")} for m in menu]
         pay = {
@@ -1057,6 +1068,10 @@ async def test_archive_owner_only_stable_batch_and_signed_receipt(shop, database
         await post(restarted, "receipts", 400, **dict(receipt, export_batch_id=uid()))
         for _ in range(2):
             assert (await post(restarted, "receipts", **receipt))["source_received"]
+        from pos_v2.exchange import sign_receipt
+
+        older = sign_receipt(dict(receipt, committed_at="2020-01-01T00:00:00Z"), key)
+        assert (await post(restarted, "receipts", 400, **older))["error"] == "RECEIPT_OUTDATED"
         assert (await restarted.get("/api/reports")).json()[0]["financial_state"] == "posted"
         with connection(database) as db:
             assert db.execute("SELECT count(*) FROM signed_receipts").fetchone()[0] == 1
@@ -1292,7 +1307,15 @@ async def test_bank_closing_independent_balances_and_erp(shop, erp, cash, bank):
     saved = send(action="commit", confirmed=True, token=preview["token"])
     assert saved["closings"] == erp.service.pos_import_status(erp.admin)["batches"][0]["closings"]
     if reasons:
-        assert all(row["state"] == "pending" for row in saved["rows"])
+        assert preview["exception_verified"] and saved["exception_verified"]
+        assert all(
+            row["state"] == "posted" and row["payment_state"] == "已登錄" for row in saved["rows"]
+        )
+        assert all(row["inventory_state"] == "pending" for row in saved["rows"])
+        docs = erp.service.documents()
+        assert sum(d["result"]["revenue"] for d in docs) == 15000
+        assert sum(d["result"]["cash_effects"].get("bank", 0) for d in docs) == 15000
+        assert not any(d["result"]["cash_effects"].get("cash") for d in docs)
 
 
 async def test_bank_revision_cannot_use_stale_approval(shop):
@@ -2249,3 +2272,493 @@ async def test_price_review_without_ingredient_extra_unchanged(shop, erp):
     assert (await post(shop.c, "payments", 400, **body))["error"] == "MENU_CHANGED"
     ack = await post(shop.c, "payments/review", original=body, reason="核對舊價", password=OWNER)
     assert ack["movement"]["amount_minor"] == 15000
+
+
+@pytest.mark.parametrize("exception", [False, True])
+async def test_opening_handoff_is_owner_only_and_uses_actual_count(shop, exception):
+    c = shop.c
+    assert "opening" not in await state(c)
+    actual = {5000: 1, 1000: 4 if exception else 5}
+    shop.shift.count(uid(), actual, pending=0)
+    if exception:
+        shop.shift.approve(uid(), "前班實盤短少", OWNER)
+    shop.shift.close(
+        uid(),
+        {5000: 1, 1000: 2},
+        pending=0,
+        exception=exception,
+        password=OWNER if exception else None,
+    )
+    assert "opening" not in await state(shop.k)
+    closed = await state(c)
+    hint = closed["opening"]
+    assert hint["previous_day"] == closed["today"]
+    assert {row["denomination_minor"]: row["count"] for row in hint["retained"]} == {
+        5000: 1,
+        1000: 2,
+    }
+    # Drawer was adjusted to $80. Only count what the new cashier confirmed.
+    body = {
+        "command_id": uid(),
+        "shift_id": uid(),
+        "counts": {"5000": 1, "1000": 3},
+        "opening_token": hint["token"],
+    }
+    await post(shop.k, "shifts/open", 403, **body)
+    ack = await post(c, "shifts/open", **body)
+    assert ack["count"]["total_minor"] == 8000
+    assert await post(c, "shifts/open", **body) == ack
+    await post(c, "shifts/open", 409, **dict(body, opening_token="0" * 64))
+    assert "opening" not in await state(c)
+    report = (await c.get("/api/reports/daily")).json()
+    assert "opening_minor" not in report["shifts"][0]
+    assert report["shifts"][1]["retained_minor"] == 7000
+    await post(
+        c,
+        "shifts/count",
+        shift_id=body["shift_id"],
+        command_id=uid(),
+        counts=body["counts"],
+        pending=0,
+    )
+    counted = await state(c)
+    assert counted["balance"]["difference_minor"] == 0
+    await post(
+        c,
+        "shifts/close",
+        shift_id=body["shift_id"],
+        command_id=uid(),
+        counts={},
+        pending=0,
+        count_id=counted["balance"]["count"]["count_id"],
+    )
+    latest = (await state(c))["opening"]
+    assert latest["retained"] == [] and latest["token"] != hint["token"]
+    stale = await post(c, "shifts/open", 400, **dict(body, command_id=uid(), shift_id=uid()))
+    assert stale["error"] == "OPENING_CHANGED"
+    assert not (await state(c))["shift_id"]
+
+
+async def test_midnight_handoff_and_order_export(database, erp):
+    from pos_v2.realtime import terminal
+
+    before = "2030-12-31T15:59:59.000000+00:00"
+    midnight = "2030-12-31T16:00:00.000000+00:00"
+    async with client(create_app(database, ORIGIN)) as c:
+        await post(c, "login", username="owner", password=OWNER)
+        await post(c, "menu", **erp.doc)
+        with (
+            patch("pos_v2.realtime.now", return_value=before),
+            patch("pos_v2.shifts.now", return_value=before),
+        ):
+            first = await state(c)
+            assert first["today"] == "2030-12-31" and first["opening"]["previous_day"] is None
+            assert first["opening"]["retained"] == []
+            sid = uid()
+            await post(
+                c,
+                "shifts/open",
+                shift_id=sid,
+                command_id=uid(),
+                opening_token=first["opening"]["token"],
+                counts={"10000": 1},
+            )
+        token = c.cookies[auth.COOKIE]
+        with connection(database) as db:
+            shift = Shift(database, token, terminal(db, auth.current(db, token)), sid)
+        with (
+            patch("pos_v2.realtime.now", return_value=midnight),
+            patch("pos_v2.shifts.now", return_value=midnight),
+        ):
+            overnight = await state(c)
+            assert overnight["today"] == "2031-01-01" and overnight["shift_day"] == "2030-12-31"
+            oid = uid()
+            shift.pay_cash(uid(), oid, [first["menu"][0]["sku_id"]], 6500)
+            shift.complete(uid(), oid)
+            shift.handover(uid(), oid)
+            assert not (await records(c, "2031-01-01"))["shifts"]
+            old_day = await records(c, overnight["shift_day"])
+            assert old_day["shifts"][0]["orders"][0]["id"] == oid
+            shift.count(uid(), {10000: 1, 5000: 1, 1000: 1, 500: 1}, pending=0)
+            shift.close(uid(), {10000: 1}, pending=0)
+            package = erp.package.inspect_package(shift.export())
+            (sale,) = package["data"]["order_snapshots"]
+            assert erp.package.normalize_order(package, sale)["gross"] == 6500
+            assert sale["business_date"] == "2030-12-31"
+            payment = next(
+                e for e in package["data"]["events"] if e["event_type"] == "payment_confirmed"
+            )
+            assert payment["cash_business_date"] == "2030-12-31"
+            assert payment["occurred_at"] == midnight
+            hint = (await state(c))["opening"]
+            assert hint["previous_day"] == "2030-12-31"
+            await post(
+                c,
+                "shifts/open",
+                shift_id=uid(),
+                command_id=uid(),
+                opening_token=hint["token"],
+                counts={"10000": 1},
+            )
+            assert (await state(c))["shift_day"] == "2031-01-01"
+            for day, total in [("2030-12-31", 6500), ("2031-01-01", 0)]:
+                report = (await c.get("/api/reports/daily", params={"business_date": day})).json()
+                assert report["totals"]["revenue"] == total and len(report["shifts"]) == 1
+
+
+async def test_midnight_rejects_stale_opening_dialog(database):
+    async with client(create_app(database, ORIGIN)) as c:
+        await post(c, "login", username="owner", password=OWNER)
+        with patch("pos_v2.realtime.now", return_value="2030-01-31T15:59:59+00:00"):
+            preview = (await state(c))["opening"]
+        with patch("pos_v2.shifts.now", return_value="2030-01-31T16:00:00+00:00"):
+            error = await post(
+                c,
+                "shifts/open",
+                400,
+                command_id=uid(),
+                shift_id=uid(),
+                counts={},
+                opening_token=preview["token"],
+            )
+        assert error["error"] == "OPENING_CHANGED"
+        assert not (await state(c))["shift_id"]
+
+
+async def _closed_sale(shop, bank=False):
+    pay = shop.pay.copy()
+    if bank:
+        pay.pop("tendered_minor")
+        pay.update(method="bank", bank_observed=True, bank_suffix="00123")
+    await post(shop.c, "payments", **pay)
+    await post(shop.k, "progress", action="complete", **order(shop, 2))
+    await post(shop.c, "handover", **order(shop, 4))
+    sale = (await state(shop.c))["orders"][0]
+    if bank:
+        shop.shift.check_bank(sale["id"], "00123", 15000)
+    shop.shift.count(uid(), {10000: 1} if bank else {10000: 2, 5000: 1}, pending=0)
+    check = shop.shift.reconcile_bank(uid(), 15000)["check_id"] if bank else None
+    shop.shift.close(uid(), {10000: 1}, pending=0, bank_check_id=check)
+    return sale
+
+
+def _next_shift(shop):
+    shift = Shift(shop.shift.path, shop.shift.token, shop.shift.device, uid())
+    shift.open(uid(), {10000: 1})
+    return shift
+
+
+@pytest.mark.parametrize("shop", ["yesterday"], indirect=True)
+@pytest.mark.parametrize("bank", [False, True])
+async def test_cross_shift_refund_history_and_erp(shop, erp, bank):
+    import base64
+    import csv
+    import io
+    from zipfile import ZipFile
+
+    from pos_v2.archive import download
+
+    c, k = shop.c, shop.k
+    first = shop.shift
+    initial = await state(c)
+    today = initial["today"]
+    # The cashier opened yesterday, kept selling after midnight and closed today.
+    sale = await _closed_sale(shop, bank)
+    original = download(first.path, first.token, first.id)
+    pack = erp.package.inspect_package(original)
+    original_event = next(e for e in pack["data"]["events"] if e["event_type"] == "order_placed")
+    assert erp.package.normalize_order(pack, pack["data"]["order_snapshots"][0])["gross"] == 15000
+    day = original_event["business_date"]
+    assert day == initial["shift_day"] < today
+    shift = _next_shift(shop)
+    quote = {
+        "shift_id": shift.id,
+        "original_shift_id": first.id,
+        "order_id": sale["id"],
+        "revision": sale["revision"],
+        "item_ids": [sale["lines"][0]["id"]],
+    }
+    await post(k, "refunds/quote", 403, **quote)
+    for wrong in [None, shift.id, uid()]:
+        await post(c, "refunds/quote", 400, **dict(quote, original_shift_id=wrong))
+    assert (await post(c, "refunds/quote", **quote))["refund_minor"] == 6500
+    approval = dict(quote, amount_minor=6500, command_id=uid(), reason="前班多收", password=OWNER)
+    await post(k, "refunds/approve", 403, **approval)
+    await post(c, "refunds/approve", 403, **dict(approval, password="wrong"))
+    await post(c, "refunds/approve", 400, **dict(approval, amount_minor=8500))
+    await post(c, "refunds/approve", 400, **dict(approval, reason=" "))
+    results = await asyncio.gather(
+        *(
+            c.post("/api/refunds/approve", json=body)
+            for body in [approval, dict(approval, command_id=uid())]
+        )
+    )
+    assert sorted(r.status_code for r in results) == [200, 409]
+    ok = next(r.json() for r in results if r.status_code == 200)
+    winner = next(json.loads(r.request.content) for r in results if r.status_code == 200)
+    assert await post(c, "refunds/approve", **winner) == ok
+    await post(c, "refunds/approve", 409, **dict(winner, original_shift_id=uid()))
+    current = await state(c)
+    assert not current["orders"] and current["pending_cross"][0]["refund_id"] == ok["refund_id"]
+    assert "pending_cross" not in await state(k)
+    assert current["bank_reconciliation"]["expected_minor"] == 0
+    with pytest.raises(DomainError, match="REFUND_PENDING"):
+        shift.count(uid(), {}, pending=0)
+    (old,) = (await records(k, day))["shifts"]
+    (new,) = (await records(k, today))["shifts"]
+    assert old["totals"]["revenue"] == 15000 and not new["orders"]
+    assert new["totals"] == {"cash": 0, "bank": 0, "pending": 6500, "refund": 0, "revenue": -6500}
+    assert "reason" not in old["orders"][0]["later_refunds"][0]
+    assert "refund_id" not in new["cross_refunds"][0] and "reason" not in new["cross_refunds"][0]
+    delivery = {
+        "command_id": uid(),
+        "shift_id": shift.id,
+        "order_id": sale["id"],
+        "refund_id": ok["refund_id"],
+    }
+    await post(k, "refunds/deliver", 403, **delivery)
+    await post(c, "refunds/deliver", 400, **dict(delivery, refund_id=uid()))
+    delivered = await post(c, "refunds/deliver", **delivery)
+    assert await post(c, "refunds/deliver", **delivery) == delivered
+    await post(c, "refunds/deliver", 400, **dict(delivery, command_id=uid()))
+    assert not (await state(c)).get("pending_cross")
+    (old,) = (await records(c, day))["shifts"]
+    (new,) = (await records(c, today))["shifts"]
+    row = old["orders"][0]
+    assert row["later_refunds"][0]["delivered_at"] and row["refunded_minor"] == 0
+    assert row["refund_revision"] == sale["revision"] + 2
+    assert new["totals"] == {
+        "cash": -6500,
+        "bank": 0,
+        "pending": 0,
+        "refund": 6500,
+        "revenue": -6500,
+    }
+    await post(c, "refunds/quote", 400, **dict(quote, revision=row["refund_revision"]))
+    shift.count(uid(), {1000: 3, 500: 1}, pending=0)
+    with pytest.raises(DomainError, match="COUNT_LOCKED"):
+        shift.quote_refund(
+            sale["id"], row["refund_revision"], [sale["lines"][1]["id"]], original_shift_id=first.id
+        )
+    assert shift.close(uid(), {}, pending=0)["expected_minor"] == 3500
+    daily = (await c.get("/api/reports/daily", params={"business_date": day})).json()
+    t = daily["totals"]
+    assert not daily["refunds"] and t["product_amount"] == t["revenue"] == 15000
+    assert t["sales"] == t["valid"] == 1 and t["cancelled_items"] == 0 and t["quantity"] == 2
+    assert t["bank"] == (15000 if bank else 0)
+    # A second refund is posted in a third shift before the middle one is exported.
+    later = _next_shift(shop)
+    second = dict(
+        approval,
+        shift_id=later.id,
+        command_id=uid(),
+        item_ids=[sale["lines"][1]["id"]],
+        amount_minor=8500,
+        revision=row["refund_revision"],
+    )
+    approved = await post(c, "refunds/approve", **second)
+    assert approved["calculation"]["delivered_refunds_minor"] == 6500
+    later.deliver_refund(uid(), sale["id"], approved["refund_id"])
+    later.count(uid(), {1000: 1, 500: 1}, pending=0)
+    assert later.close(uid(), {}, pending=0)["expected_minor"] == 1500
+    assert download(first.path, first.token, first.id) == original
+    assert erp.package.inspect_package(first.export())["data"] == pack["data"]
+    raw2, raw3 = shift.export(), later.export()
+    for raw, net, rev in [(raw2, 8500, 7), (raw3, 0, 9)]:
+        data = erp.package.inspect_package(raw)["data"]
+        (snap,) = data["order_snapshots"]
+        assert snap["business_date"] == day and snap["due_minor"] == net
+        assert snap["revision"] == rev and snap["refund_delivered_minor"] == 15000 - net
+        assert not any(e["event_type"] == "order_placed" for e in data["events"])
+        approved, paid = [e for e in data["events"] if e["event_type"].startswith("refund_")]
+        assert approved["entity_revision"] == rev - 1 and paid["entity_revision"] == rev
+        assert (
+            approved["original_event_id"] == paid["original_event_id"] == original_event["event_id"]
+        )
+        assert approved["business_date"] == paid["cash_business_date"] == today
+        with ZipFile(io.BytesIO(raw)) as z:
+            assert "本檔含跨班退款" in z.read("README.txt").decode()
+            (movement,) = csv.DictReader(
+                io.StringIO(z.read("payments_refunds.csv").decode("utf-8-sig"))
+            )
+            assert movement["original_sale_business_date"] == day
+            assert movement["cash_business_date"] == today
+    third = (await c.get("/api/reports/daily", params={"business_date": today})).json()
+    t = third["totals"]
+    assert (
+        t["sales"] == 0
+        and t["bank"] == 0
+        and t["product_amount"] - t["cross_refund"] == t["cash"] == t["revenue"] == -15000
+    )
+    assert [(r["original_day"], r["original_number"], r["shift"]) for r in third["refunds"]] == [
+        (day, 1, 1),
+        (day, 1, 2),
+    ]
+    # Real ERP in a temporary database. Its advanced path reconciles the cumulative
+    # snapshot against prior batches, while this batch contributes only its new deltas.
+    for idx, raw in enumerate([original, raw2, raw3, raw3]):
+        content = base64.b64encode(raw).decode()
+
+        def send(content=content, **body):
+            return erp.service.import_pos_package(erp.admin, {"content": content, **body})
+
+        if not idx:
+            send(action="register", confirmed=True, environment="test", reason="測試來源")
+        result = send(action="commit", confirmed=True, token=send()["token"])
+        if idx:
+            assert result["rows"][0]["payment_state"] == "已登錄", result["rows"][0]["message"]
+    with erp.service.db.read() as db:
+        payouts = db.execute(
+            "SELECT d.business_date, e.amount FROM cash_entries e JOIN documents d ON d.id=e.document_id WHERE e.purpose='refund' ORDER BY e.amount DESC"
+        ).fetchall()
+        assert [tuple(r) for r in payouts] == [(today, -6500), (today, -8500)]
+
+
+async def test_cross_refund_same_number_and_second_approval(shop, erp):
+    c = shop.c
+    first = await _closed_sale(shop)
+    shift = _next_shift(shop)
+    # Both orders have pickup number 001. Only the selected earlier sale is adjusted.
+    new_id = uid()
+    await post(
+        c, "payments", **dict(shop.pay, shift_id=shift.id, order_id=new_id, command_id=uid())
+    )
+    shift.complete(uid(), new_id)
+    shift.handover(uid(), new_id)
+    original_id = first["id"]
+    keys = [i["id"] for i in first["lines"]]
+    approval = {
+        "order_id": original_id,
+        "shift_id": shift.id,
+        "original_shift_id": shop.sid,
+        "password": OWNER,
+        "reason": "同號不同班",
+        "revision": first["revision"],
+        "command_id": uid(),
+        "item_ids": [keys[0]],
+        "amount_minor": 6500,
+    }
+    await post(c, "refunds/approve", 400, **dict(approval, item_ids=[keys[0]] * 2))
+    await post(c, "refunds/approve", 400, **dict(approval, order_id=new_id))
+    result = await post(c, "refunds/approve", **approval)
+    shift.deliver_refund(uid(), original_id, result["refund_id"])
+    second = dict(
+        approval,
+        item_ids=[keys[1]],
+        command_id=uid(),
+        revision=first["revision"] + 2,
+        amount_minor=8500,
+    )
+    approved = await post(c, "refunds/approve", **second)
+    with pytest.raises(DomainError, match="REFUND_UNAVAILABLE"):
+        shift.deliver_refund(uid(), original_id, result["refund_id"])
+    assert (await state(c))["pending_cross"][0]["amount_minor"] == 8500
+    shift.deliver_refund(uid(), original_id, approved["refund_id"])
+    (sale,) = (await state(c))["orders"]
+    assert sale["id"] == new_id and sale["number"] == first["number"] and not sale["refunded_minor"]
+    shift.count(uid(), {10000: 1}, pending=0)
+    assert shift.close(uid(), {}, pending=0)["expected_minor"] == 10000
+    report = (await c.get("/api/reports/daily", params={"shift_id": shift.id})).json()
+    assert report["totals"]["revenue"] == report["totals"]["cash"] == 0
+    assert report["totals"]["cross_refund"] == 15000 and len(report["refunds"]) == 2
+    package = erp.package.inspect_package(shift.export())
+    snaps = {o["order_id"]: o for o in package["data"]["order_snapshots"]}
+    assert len(snaps) == 2 and snaps[original_id]["due_minor"] == 0
+    assert erp.package.normalize_order(package, snaps[new_id])["gross"] == 15000
+
+
+async def test_erp_remake_exception_and_signed_receipt(shop, erp, database):
+    import base64
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from peiding.rules import SCALE
+
+    from pos_v2.archive import download
+
+    c, k = shop.c, shop.k
+    line = shop.pay["lines"][0]
+    await post(c, "payments", **dict(shop.pay, lines=[line, line], expected_minor=13000))
+    await post(k, "progress", action="complete", **order(shop, 2))
+    await post(c, "handover", **order(shop, 4))
+    items = [i["id"] for i in (await state(c))["orders"][0]["lines"]]
+    await post(c, "remake", item_ids=items, reason="漏做", **order(shop, 5))
+    await post(k, "progress", action="complete", **order(shop, 6))
+    await post(c, "handover", **order(shop, 9))
+    shift = shop.shift
+    shift.count(uid(), {10000: 2, 5000: 1}, pending=0)
+    shift.approve(uid(), "測試多收二十", OWNER)
+    shift.close(uid(), {}, pending=0, exception=True, password=OWNER)
+    raw = download(database, shift.token, shift.id)
+    pack = erp.package.inspect_package(raw)
+    day = pack["data"]["order_snapshots"][0]["business_date"]
+    actor, service = erp.admin, erp.service
+    material = service.save_master(
+        actor,
+        {
+            "kind": "item",
+            "name": "隔離原料",
+            "active": True,
+            "data": {"category": "FOOD", "unit": "克", "daily_count": True},
+        },
+    )
+    sku = line["sku_id"]
+    service.save_version(
+        actor,
+        sku,
+        {
+            "effective_date": day,
+            "data": {"price": 65, "recipe": [{"item_id": material["id"], "quantity": 10}]},
+        },
+    )
+    with service.db.read() as db:
+        product = service._master(db, sku, "product")
+    service.save_master(actor, dict(product, active=True), sku)
+    service.document(
+        actor,
+        {
+            "kind": "opening",
+            "source_key": "test-opening",
+            "business_date": day,
+            "payload": {
+                "lines": [{"item_id": material["id"], "quantity": 100, "total_cost": 1000}]
+            },
+            "post": True,
+        },
+    )
+
+    def send(**kwargs):
+        return service.import_pos_package(
+            actor, dict(content=base64.b64encode(raw).decode(), **kwargs)
+        )
+
+    send(action="register", environment="test", confirmed=True, reason="隔離測試")
+    preview = send()
+    ref = {key: preview[key] for key in ("source", "batch")}
+    assert preview["exception_verified"]
+    with pytest.raises(ValueError):
+        service.pos_receipt(actor, ref, setup=True)
+    assert [x["item"] for x in preview["remakes"]] == items
+    choices = {x["key"]: x["item"] == items[0] for x in preview["remakes"]}
+    preview = send(remake_choices=choices)
+    saved = send(action="commit", confirmed=True, token=preview["token"], remake_choices=choices)
+    assert saved["rows"][0]["inventory_state"] == "posted"
+    assert saved["rows"][0]["payment_state"] == "已登錄"
+    assert next(i for i in service.inventory() if i["id"] == material["id"])["book"] == 70 * SCALE
+    assert sum(d["result"].get("revenue", 0) for d in service.documents()) == 13000
+    public = service.pos_receipt(actor, ref, setup=True)
+    receipt = service.pos_receipt(actor, ref)
+    assert receipt["created_count"] == len(pack["data"]["events"])
+    assert receipt["pending_count"] == 0
+    trust = (
+        Ed25519PublicKey.from_public_bytes(base64.b64decode(public["public_key_base64"])),
+        public["key_id"],
+        public["instance_id"],
+    )
+    async with client(create_app(database, ORIGIN, erp_trust=trust)) as restarted:
+        await post(restarted, "login", username="owner", password=OWNER)
+        await post(restarted, "receipts", 400, **dict(receipt, financial_state="pending"))
+        for _ in range(2):
+            result = await post(restarted, "receipts", **receipt)
+            assert result["financial_state"] == result["inventory_state"] == "posted"
+        report = (await restarted.get("/api/reports")).json()[0]
+        assert report["financial_state"] == report["inventory_state"] == "posted"

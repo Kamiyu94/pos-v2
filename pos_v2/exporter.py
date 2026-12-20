@@ -264,6 +264,16 @@ def build_package(
         "data.json 的 order_snapshots[].items[] 保留下單原始快照供 ERP 防竄改核對，"
         "preparation_state 不隨製作進度更新。實際完成與出餐狀態請看 events 與 handover_state。\n".encode(),
     }
+    if any(e["event_type"] == "remedy_completed" for e in events):
+        files["README.txt"] += (
+            "新版 TEST ERP 匯入時，請店主逐份確認是否額外耗用。已確認的份量請勿重複扣料。\n"
+        ).encode()
+    if any(e["event_type"] == "refund_approved" and e["original_event_id"] for e in events):
+        files["README.txt"] += (
+            "本檔含跨班退款，請依事件順序先匯入原班。退款班附原單截至該班關帳的快照，"
+            "已退品項標記取消，不重列成交。請依 payments_refunds.csv 的原營業日及退現營業日核對，"
+            "跨班退現不沖減銀行入帳。\n"
+        ).encode()
     rows = {
         "data.json": len(events),
         "orders.csv": len(order_rows),

@@ -9,7 +9,35 @@ from .contracts import DomainError, canonical, digest, parse_json
 from .db import connection, now, uid
 from .exporter import export_range
 from .ledger import append, read_events
-from .orders import OrderActions, customize, payment_policy, project, snapshot, unchecked
+from .orders import (
+    OrderActions,
+    customize,
+    payment_policy,
+    prior_orders,
+    project,
+    snapshot,
+    unchecked,
+)
+
+
+def business_day(instant):
+    return (
+        datetime.fromisoformat(instant).astimezone(timezone(timedelta(hours=8))).date().isoformat()
+    )
+
+
+def last_closing(db):
+    return db.execute(
+        """SELECT id,business_date,retained FROM shifts
+           WHERE last_seq IS NOT NULL ORDER BY last_seq DESC LIMIT 1"""
+    ).fetchone()
+
+
+def opening_token(day, previous):
+    # Bind a displayed handover to the actual last closing and the host's calendar day.
+    return digest(
+        [day, previous["id"] if previous else None, previous["retained"] if previous else None]
+    )
 
 
 def _count(denominations, phase):
@@ -136,11 +164,12 @@ class Shift(OrderActions):
                 if prior["request_hash"] != digest(request):
                     raise DomainError("IDEMPOTENCY_CONFLICT")
                 return read_events(db, prior["first_seq"] - 1, prior["last_seq"])[-1]["payload"]
+            timestamp = now()
             shift = db.execute("SELECT * FROM shifts WHERE id=?", (self.id,)).fetchone()
             if operation == "open":
                 if shift or db.execute("SELECT 1 FROM shifts WHERE last_seq IS NULL").fetchone():
                     raise DomainError("SHIFT_EXISTS")
-                date = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+                date = business_day(timestamp)
                 history = []
             else:
                 if not shift or shift["last_seq"] is not None:
@@ -157,13 +186,20 @@ class Shift(OrderActions):
                     raise DomainError("COUNT_LOCKED" if counted else "COUNT_REQUIRED")
             store = db.execute("SELECT * FROM store").fetchone()
             events = []
-            timestamp = now()
 
-            def emit(kind, payload, *, entity=None, revenue=0, cash=0, bank=0, payable=0):
+            def emit(
+                kind, payload, *, entity=None, revenue=0, cash=0, bank=0, payable=0, original=None
+            ):
                 entity = entity or self.id
+                # A prior sale may have no events at all in this drawer yet.
+                previous = 0
+                if original:
+                    previous = db.execute(
+                        "SELECT max(entity_revision) FROM events WHERE entity_id=?", (entity,)
+                    ).fetchone()[0]
                 revision = 1 + max(
                     (e["entity_revision"] for e in (*history, *events) if e["entity_id"] == entity),
-                    default=0,
+                    default=previous,
                 )
                 key = uid()
                 payment = kind in ("payment_confirmed", "refund_delivered")
@@ -183,7 +219,9 @@ class Shift(OrderActions):
                         "occurred_at": captured_at or timestamp,
                         "created_at": timestamp,
                         "synced_at": None,
-                        "original_sale_business_date": None,
+                        "original_sale_business_date": original["business_date"]
+                        if original
+                        else None,
                         "cash_business_date": date if payment else None,
                         "cash_occurred_at": (captured_at or timestamp) if payment else None,
                         "actor_id": actor["id"],
@@ -192,7 +230,7 @@ class Shift(OrderActions):
                         "shift_id": self.id,
                         "cash_custody_shift_id": self.id,
                         "offline_session_id": None,
-                        "original_event_id": None,
+                        "original_event_id": original["event_id"] if original else None,
                         "correction_reason": review_reason,
                         "payload": payload,
                         "effects": {
@@ -224,16 +262,24 @@ class Shift(OrderActions):
                 )
             return recorded[-1]["payload"]
 
-    def open(self, command_id, denominations):
+    def open(self, command_id, denominations, *, expected_opening=None):
         count = _count(denominations, "opening")
 
         def run(db, history, emit, actor, date):
+            if expected_opening is not None and expected_opening != opening_token(
+                date, last_closing(db)
+            ):
+                raise DomainError("OPENING_CHANGED")
             emit(
                 "shift_opened",
                 {"shift_id": self.id, "kind": "sales", "custodian_id": actor, "count": count},
             )
 
-        return self._run(command_id, "open", count["denominations"], run)
+        # Older tablets submit manual counts only. Preserve their original request hash.
+        args = count["denominations"]
+        if expected_opening is not None:
+            args = [args, expected_opening]
+        return self._run(command_id, "open", args, run)
 
     def pay_cash(self, command_id, order_id, skus, tendered_minor):
         return self.pay(command_id, order_id, skus, tendered_minor=tendered_minor)
@@ -418,7 +464,7 @@ class Shift(OrderActions):
         def run(db, history, emit, actor, date):
             _coverage(db, self.device, pending)
             rows = project(history)
-            if any(row["refund"] for row in rows.values()):
+            if sum(e["effects"]["refund_payable_delta_minor"] for e in history):
                 raise DomainError("REFUND_PENDING")
             if unchecked(db, history):
                 raise DomainError("BANK_PENDING")
@@ -647,6 +693,7 @@ class Shift(OrderActions):
             events = read_events(db, start, end)
             # ERP compares the item array byte-for-value against the original sale.
             orders = [snapshot(row) for row in project(events).values()]
+            orders.extend(snapshot(row) for row in prior_orders(db, events).values())
             return export_range(
                 db,
                 actor["id"],

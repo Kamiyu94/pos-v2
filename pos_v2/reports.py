@@ -7,7 +7,7 @@ from .catalog import SaleMenus
 from .contracts import DomainError
 from .db import connection
 from .ledger import read_events
-from .orders import project, unchecked
+from .orders import prior_orders, project, refund_label, unchecked
 from .shifts import bank_balance
 
 
@@ -74,14 +74,17 @@ def _shift(db, shift, number, closing, users):
     for e in events:
         for key in ("revenue", "cash", "bank"):
             stats[key] += e["effects"][key + "_delta_minor"]
+        stats["pending"] += e["effects"]["refund_payable_delta_minor"]
         if e["event_type"] == "refund_delivered":
             stats["refund"] += e["payload"]["movement"]["amount_minor"]
+        elif e["event_type"] == "refund_approved" and e["original_event_id"]:
+            # Earlier sales affect this drawer and net revenue, never this shift's sales mix.
+            stats["cross_refund"] += e["payload"]["calculation"]["refund_minor"]
     for order in orders.values():
         sale = order["order"]
         stats["received"] += sale["received_minor"]
         stats["sales"] += 1
         pending = order["refund"]["calculation"]["refund_minor"] if order["refund"] else 0
-        stats["pending"] += pending
         if sale["payment_method"] == "bank":
             row["transfers"].append(
                 {
@@ -120,7 +123,7 @@ def _sales(menus, orders, number, categories, products, addons, remakes):
                     "round": n,
                     "at": remake["at"],
                     "reason": remake["reason"],
-                    "items": [_label(items[k]) for k in remake["item_ids"]],
+                    "items": [refund_label(items[k]) for k in remake["item_ids"]],
                 }
             )
         for key, item in items.items():
@@ -159,13 +162,8 @@ def _sales(menus, orders, number, categories, products, addons, remakes):
                 _accumulate(addons, tuple(identity.values()), identity, addon["count"])
 
 
-def _label(item):
-    return " · ".join(
-        [item["name"], item["size"], *(f"{a['name']} × {a['count']}" for a in item["addons"])]
-    )
-
-
-def _refunds(events, orders, number):
+def _refunds(db, events, orders, number):
+    orders = orders | prior_orders(db, events)
     delivered = {
         e["payload"]["refund_id"]: e["occurred_at"]
         for e in events
@@ -179,11 +177,19 @@ def _refunds(events, orders, number):
         items = [i for i in order["order"]["items"] if i["item_instance_id"] in p["item_ids"]]
         yield {
             "shift": number,
+            **(
+                {
+                    "original_day": e["original_sale_business_date"],
+                    "original_number": realtime.shift_number(db, order["original_shift_id"]),
+                }
+                if e["original_event_id"]
+                else {}
+            ),
             "order": order["number"],
             "at": e["occurred_at"],
             "reason": p["calculation"]["decision_note"],
             "amount": p["calculation"]["refund_minor"],
-            "items": [{"name": _label(i), "amount": i["due_minor"]} for i in items],
+            "items": [{"name": refund_label(i), "amount": i["due_minor"]} for i in items],
             "delivered_at": delivered.get(p["refund_id"]),
         }
 
@@ -230,13 +236,13 @@ def daily(path, token, business_date=None, shift_id=None):
             rows.append(row)
             totals.update(stats)
             _sales(menus, orders, n, categories, products, addons, remakes)
-            refunds.extend(_refunds(events, orders, n))
+            refunds.extend(_refunds(db, events, orders, n))
         for key, group in categories.items():
             group["products"] = list(products.get(key, {}).values())
         totals["quantity"] = sum(g["quantity"] for g in categories.values())
         totals["product_amount"] = sum(g["amount"] for g in categories.values())
         totals["addon_amount"] = sum(a["amount"] for a in addons.values())
-        totals["cancelled_items"] = sum(len(r["items"]) for r in refunds)
+        totals["cancelled_items"] = sum(len(r["items"]) for r in refunds if "original_day" not in r)
         totals["remade_items"] = sum(len(r["items"]) for r in remakes)
         return {
             "actor_id": actor["id"],
