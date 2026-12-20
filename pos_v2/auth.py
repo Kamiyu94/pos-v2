@@ -17,9 +17,11 @@ class SensitiveAction(StrEnum):
     REFUND = "approve_refund"
     DIFFERENCE = "resolve_difference"
     EXCEPTION = "exception_close"
+    KITCHEN_FALLBACK = "kitchen_fallback"
     ACCOUNT = "manage_account"
     CLEAR_MENU = "clear_test_menu"
     MENU_VISIBILITY = "menu_visibility"
+    INGREDIENT_POLICY = "ingredient_policy"
     DEVICE = "disable_device"
     OFFLINE = "review_offline_payment"
 
@@ -87,6 +89,11 @@ def require_owner(db, token: str | None, action: SensitiveAction, password: str 
 
 def change_password(db, token, owner_password, username, new_password):
     require_owner(db, token, SensitiveAction.ACCOUNT, owner_password)
+    target = db.execute("SELECT password_hash FROM users WHERE username=?", (username,)).fetchone()
+    if not target:
+        raise DomainError("ACCOUNT_UNKNOWN")
+    if matches(new_password, target[0]):
+        raise DomainError("PASSWORD_UNCHANGED")
     other = db.execute("SELECT password_hash FROM users WHERE username<>?", (username,)).fetchone()
     if matches(new_password, other[0]):
         raise DomainError("PASSWORDS_MUST_DIFFER")

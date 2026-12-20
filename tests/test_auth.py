@@ -82,6 +82,10 @@ async def test_account_confirmation_revocation(client, database):
     assert (await client.post(change, json=dict(update, owner_password="bad"))).status_code == 403
     with connection(database) as db:
         assert auth.current(db, token)["username"] == "worker"
+    for secret, code in [(OWNER, "PASSWORDS_MUST_DIFFER"), (WORKER, "PASSWORD_UNCHANGED")]:
+        response = await client.post(change, json=dict(update, new_password=secret))
+        assert response.json()["error"] == code
+        assert secret not in response.text
     assert (await client.post(change, json=update)).status_code == 204
     with connection(database) as db, pytest.raises(DomainError, match="LOGIN_REQUIRED"):
         auth.current(db, token)

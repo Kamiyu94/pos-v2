@@ -44,6 +44,15 @@ def create_app(path: Path, origin: str, *, erp_trust=None) -> FastAPI:
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     attempts = deque()
 
+    def check_attempts():
+        now = monotonic()
+        while attempts and attempts[0] <= now - 60:
+            attempts.popleft()
+        if len(attempts) >= 20:
+            return False
+        attempts.append(now)
+        return True
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if request.url.scheme != "https" or request.headers.get("host") != url.netloc:
@@ -51,23 +60,20 @@ def create_app(path: Path, origin: str, *, erp_trust=None) -> FastAPI:
         if request.method != "GET":
             if request.headers.get("origin") != origin:
                 return JSONResponse({"error": "SAME_ORIGIN_REQUIRED"}, 403)
-            if request.url.path in (
+            sensitive = request.url.path in (
                 "/api/login",
                 "/api/menu/clear",
                 "/api/menu/visibility",
+                "/api/menu/ingredient-policy",
                 "/api/refunds/approve",
                 "/api/payments/review",
                 "/api/shifts/approve",
                 "/api/shifts/bank",
                 "/api/shifts/close",
-            ) or request.url.path.startswith("/api/accounts/"):
-                # One host process for this store. Bound the PBKDF work, including in-flight requests.
-                now = monotonic()
-                while attempts and attempts[0] <= now - 60:
-                    attempts.popleft()
-                if len(attempts) >= 20:
-                    return JSONResponse({"error": "TRY_AGAIN_LATER"}, 429)
-                attempts.append(now)
+            ) or request.url.path.startswith("/api/accounts/")
+            # One host process for this store. Bound the PBKDF work, including in-flight requests.
+            if sensitive and not check_attempts():
+                return JSONResponse({"error": "TRY_AGAIN_LATER"}, 429)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -75,6 +81,7 @@ def create_app(path: Path, origin: str, *, erp_trust=None) -> FastAPI:
     @app.exception_handler(DomainError)
     async def domain_error(request, exc):
         status = {
+            "TRY_AGAIN_LATER": 429,
             "LOGIN_FAILED": 401,
             "LOGIN_REQUIRED": 401,
             "OWNER_REQUIRED": 403,
@@ -155,6 +162,6 @@ def create_app(path: Path, origin: str, *, erp_trust=None) -> FastAPI:
     def service_worker():
         return Response(worker, media_type="text/javascript")
 
-    app.include_router(router(path, erp_trust))
+    app.include_router(router(path, erp_trust, check_attempts=check_attempts))
     app.mount("/", StaticFiles(directory=Path(__file__).with_name("static"), html=True))
     return app

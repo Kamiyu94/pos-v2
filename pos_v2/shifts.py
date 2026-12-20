@@ -1,15 +1,15 @@
 """TEST shift operations with one atomic command boundary."""
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 from .auth import SensitiveAction, current, require_owner
-from .catalog import catalog, historical_item
+from .catalog import catalog, historical_item, original_price_menu, settle_cutovers
 from .contracts import DomainError, canonical, digest, parse_json
 from .db import connection, now, uid
 from .exporter import export_range
 from .ledger import append, read_events
-from .orders import OrderActions, customize, project, snapshot, unchecked
+from .orders import OrderActions, customize, payment_policy, project, snapshot, unchecked
 
 
 def _count(denominations, phase):
@@ -250,6 +250,8 @@ class Shift(OrderActions):
         review_reason=None,
         password=None,
         captured_at=None,
+        ingredient_policy_version=None,
+        confirm_original_price=False,
     ):
         """Record placement and confirmed payment together, or neither."""
 
@@ -265,10 +267,46 @@ class Shift(OrderActions):
                 "SELECT 1 FROM events WHERE entity_id=? AND event_type='order_placed'", (order_id,)
             ).fetchone():
                 raise DomainError("ORDER_ALREADY_PAID")
-            menu = catalog(db)
+            instant = now()
+            settle_cutovers(db, instant)
+            extra = any(
+                isinstance(s, dict) and "extra" in (s.get("ingredients") or {}).values()
+                for s in skus
+            )
+            # Only password-confirmed reviews can use historical ingredient consent.
+            # Legacy outbox rows have captured_at and SKU versions but no policy number.
+            sale_at = None
+            if extra and (review_reason or captured_at is not None):
+                if captured_at is None:
+                    raise DomainError("INGREDIENT_PAID")
+                sale_at = (
+                    datetime.fromisoformat(captured_at)
+                    .astimezone(UTC)
+                    .isoformat(timespec="microseconds")
+                )
+                if not history[0]["created_at"] <= sale_at <= instant:
+                    raise DomainError("INGREDIENT_PAID")
+            historical = bool(review_reason and extra)
+            menu = catalog(db, include_hidden=historical, at=sale_at if historical else instant)
+            price_reviewed = False
+            if (
+                historical
+                and confirm_original_price
+                and any(
+                    menu.get(s["sku_id"], {}).get("catalog_version_id") != s["catalog_version_id"]
+                    for s in skus
+                )
+            ):
+                menu = original_price_menu(
+                    db, skus, menu, opened=history[0]["created_at"], captured=sale_at
+                )
+                price_reviewed = True
             sold_out = {
                 r[0] for r in db.execute("SELECT sku_id FROM availability WHERE unavailable=1")
             }
+            policy_seq, grants = payment_policy(
+                db, ingredient_policy_version, at=sale_at, review=historical
+            )
             items = []
             for i, spec in enumerate(skus, 1):
                 sku = spec if isinstance(spec, str) else spec["sku_id"]
@@ -276,7 +314,7 @@ class Shift(OrderActions):
                     raise DomainError("SOLD_OUT")
                 product = (
                     historical_item(db, sku, spec["catalog_version_id"])
-                    if review_reason
+                    if review_reason and not extra
                     else menu.get(sku)
                 )
                 if isinstance(spec, dict) and (
@@ -285,13 +323,34 @@ class Shift(OrderActions):
                     raise DomainError("MENU_CHANGED")
                 line = _item(product, i)
                 if isinstance(spec, dict):
-                    customize(db, self.id, line, product, spec, historical=bool(review_reason))
+                    customize(
+                        db,
+                        self.id,
+                        line,
+                        product,
+                        spec,
+                        historical=bool(review_reason),
+                        grants=grants,
+                    )
                 items.append(line)
             total = sum(i["due_minor"] for i in items)
             if expected_minor is not None and total != expected_minor:
                 raise DomainError("MENU_CHANGED")
             if not bank and tendered_minor < total:
                 raise DomainError("INSUFFICIENT_CASH")
+            if extra:
+                # Local audit link, committed atomically with the command. No ERP schema change.
+                db.execute(
+                    """INSERT INTO ingredient_payment_policies
+                    (command_id,policy_seq,inferred,client_policy_seq,price_reviewed) VALUES (?,?,?,?,?)""",
+                    (
+                        command_id,
+                        policy_seq,
+                        int(ingredient_policy_version is None),
+                        ingredient_policy_version,
+                        int(price_reviewed),
+                    ),
+                )
             order = {
                 "order_id": order_id,
                 "business_date": date,
@@ -340,6 +399,8 @@ class Shift(OrderActions):
         args = [order_id, skus, tendered_minor, bank_suffix, expected_minor]
         if captured_at is not None:
             args.append(captured_at)
+        if ingredient_policy_version is not None:
+            args.append({"ingredient_policy_version": ingredient_policy_version})
         return self._run(
             command_id,
             "pay",

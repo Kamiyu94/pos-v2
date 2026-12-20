@@ -1,14 +1,16 @@
 """Order projections use original sale lines. Preparation never rewrites an ERP snapshot."""
 
+import json
+
 from .auth import SensitiveAction, current
-from .contracts import DomainError
+from .contracts import DomainError, canonical, digest
 from .db import connection, now, uid
 from .ledger import read_events
 
 
 def addons(db, *, include_inactive=False):
     return {
-        r["addon_id"]: dict(r)
+        r["addon_id"]: dict(r, sku_ids=json.loads(r["sku_ids"]) if r["sku_ids"] else None)
         for r in db.execute(
             "SELECT * FROM addons WHERE seq IN (SELECT max(seq) FROM addons GROUP BY addon_id) ORDER BY seq"
         )
@@ -16,9 +18,100 @@ def addons(db, *, include_inactive=False):
     }
 
 
-def customize(db, shift_id, item, product, spec, *, historical=False):
+def ingredient_policy(db, *, at=None):
+    """One whole policy in force at a server UTC instant, never the union of past grants."""
+    row = db.execute(
+        """SELECT seq,allowed FROM ingredient_policies
+        WHERE (? IS NULL OR changed_at<=?) ORDER BY seq DESC LIMIT 1""",
+        (at, at),
+    ).fetchone()
+    return (row["seq"], frozenset(json.loads(row["allowed"]))) if row else (0, frozenset())
+
+
+def payment_policy(db, seen, *, at, review):
+    """All extras must be allowed by the tablet snapshot and at capture, plus now for normal sales."""
+    seq, grants = ingredient_policy(db, at=at)
+    if seen is not None and seen != seq:
+        row = db.execute(
+            """SELECT allowed FROM ingredient_policies WHERE seq=? AND seq<=?
+            AND seq > coalesce((SELECT max(seq) FROM ingredient_policies
+                                WHERE origin='menu_clear' AND seq<=?), 0)""",
+            (seen, seq, seq),
+        ).fetchone()
+        grants = grants.intersection(json.loads(row["allowed"])) if row else frozenset()
+    if at and not review:
+        grants &= ingredient_policy(db)[1]
+    return seq, grants
+
+
+def _extra_key(ingredient):
+    # Bind consent to the ERP identity and the exact label/unit shown to the owner.
+    return digest([ingredient["id"], ingredient["name"], ingredient.get("unit")])
+
+
+def _ingredient_choices(variants):
+    return {
+        _extra_key(i): {k: i[k] for k in ("id", "name", "unit")}
+        for p in variants
+        if p["sellable"] and p["route"] == "kitchen"
+        for i in p["ingredients"]
+    }
+
+
+def record_ingredient_policy(db, actor_id, allowed, origin, *, at=None):
+    db.execute(
+        "INSERT INTO ingredient_policies(actor_id,changed_at,allowed,origin) VALUES (?,?,?,?)",
+        (actor_id, at or now(), canonical(allowed).decode(), origin),
+    )
+
+
+def sync_ingredient_policy(db, actor_id, variants, *, at):
+    # Only prune. Never grant a new or returning key on import.
+    _, current = ingredient_policy(db)
+    if current:
+        choices = _ingredient_choices(variants)
+        if current - choices.keys():
+            retained = {key: choices[key] for key in current & choices.keys()}
+            record_ingredient_policy(db, actor_id, retained, "menu_sync", at=at)
+
+
+def save_ingredient_policy(db, actor_id, menu, keys, *, at):
+    choices = _ingredient_choices(menu.values())
+    selected = set(keys)
+    if len(selected) != len(keys) or selected - choices.keys():
+        raise DomainError("MENU_SELECTION_STALE")
+    if ingredient_policy(db)[1] != selected:
+        record_ingredient_policy(db, actor_id, {key: choices[key] for key in keys}, "owner", at=at)
+
+
+def ingredient_options(product, grants=frozenset()):
+    if product["route"] != "kitchen":
+        return []
+    return [
+        {
+            "id": i["id"],
+            "name": i["name"],
+            "unit": i.get("unit"),
+            "extra_key": (key := _extra_key(i)),
+            "free_extra": key in grants,
+        }
+        for i in product["ingredients"]
+    ]
+
+
+def customize(db, shift_id, item, product, spec, *, historical=False, grants=frozenset()):
     if not product or spec["catalog_version_id"] != product["catalog_version_id"]:
         raise DomainError("MENU_CHANGED")
+    ingredients = {i["id"]: i for i in ingredient_options(product, grants)}
+    for k, level in (spec.get("ingredients") or {}).items():
+        if k not in ingredients or level not in ("normal", "none", "less", "extra"):
+            raise DomainError("INGREDIENT_INVALID")
+        if level == "extra" and not ingredients[k]["free_extra"]:
+            raise DomainError("INGREDIENT_PAID")
+        if level != "normal":
+            item.setdefault("ingredient_changes", []).append(
+                {"ingredient_id": k, "name": ingredients[k]["name"], "level": level}
+            )
     allowed = {s["id"]: s for s in product["sauces"]}
     levels = spec["sauces"]
     if set(levels) - allowed.keys():
@@ -35,7 +128,11 @@ def customize(db, shift_id, item, product, spec, *, historical=False):
                 (shift_id, item["item_instance_id"], k, allowed[k]["name"]),
             )
     choices = addons(db)
+    seen = set()
     for spec_addon in spec["addons"]:
+        if spec_addon["addon_id"] in seen:
+            raise DomainError("ADDON_INVALID")
+        seen.add(spec_addon["addon_id"])
         row = choices.get(spec_addon["addon_id"])
         if historical:
             row = db.execute(
@@ -44,6 +141,13 @@ def customize(db, shift_id, item, product, spec, *, historical=False):
             ).fetchone()
         if not row or row["version_id"] != spec_addon["version_id"]:
             raise DomainError("MENU_CHANGED")
+        scope = row["sku_ids"]
+        if historical and scope:
+            scope = json.loads(scope)
+        if (scope and item["sku_id"] not in scope) or (
+            product["route"] != "kitchen" and not historical
+        ):
+            raise DomainError("ADDON_INVALID")
         count = spec_addon["count"]
         item["addons"].append(
             {
@@ -227,7 +331,17 @@ def unchecked(db, events):
 
 
 class OrderActions:
-    def progress(self, command_id, order_id, action, *, revision=None, item_id=None):
+    def progress(
+        self,
+        command_id,
+        order_id,
+        action,
+        *,
+        revision=None,
+        item_id=None,
+        password=None,
+        reason=None,
+    ):
         if action not in ("accept", "start", "complete", "complete_drinks", "kitchen_fallback"):
             raise DomainError("ACTION_INVALID")
 
@@ -239,6 +353,8 @@ class OrderActions:
                 self.device == history[0]["device_id"]
                 and current(db, self.token)["username"] == "owner"
             )
+            if action == "kitchen_fallback" and not reason:
+                raise DomainError("FALLBACK_REASON_REQUIRED")
             route = "cashier_drink" if action == "complete_drinks" else "kitchen"
             if action in ("complete_drinks", "kitchen_fallback") and not cashier:
                 raise DomainError("OWNER_REQUIRED")
@@ -301,7 +417,19 @@ class OrderActions:
                     entity=order_id,
                 )
 
-        return self._run(command_id, action, [order_id, revision, item_id], run)
+        args = [order_id, revision, item_id]
+        if action == "kitchen_fallback":
+            reason = (reason or "").strip()
+            return self._run(
+                command_id,
+                action,
+                [*args, reason],
+                run,
+                confirmation=SensitiveAction.KITCHEN_FALLBACK,
+                password=password,
+                review_reason=reason,
+            )
+        return self._run(command_id, action, args, run)
 
     def complete(self, command_id, order_id):
         return self.progress(command_id, order_id, "complete")

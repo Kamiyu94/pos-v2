@@ -463,6 +463,37 @@
             "gift",
             "offer"
           ]
+        },
+        "ingredient_changes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 60,
+          "items": {
+            "type": "object",
+            "properties": {
+              "ingredient_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "level": {
+                "enum": [
+                  "none",
+                  "less",
+                  "extra"
+                ]
+              }
+            },
+            "required": [
+              "ingredient_id",
+              "name",
+              "level"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

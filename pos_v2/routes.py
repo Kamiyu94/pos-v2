@@ -1,16 +1,20 @@
 """Typed online commands. Actor and station always come from the server session."""
 
+import json
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from . import archive, auth, realtime
-from .catalog import apply_menu, catalog, change_visibility
+from . import reports as daily_reports
+from .catalog import apply_menu, catalog, change_visibility, settle_cutovers
 from .contracts import DomainError
 from .db import connection, now
+from .orders import record_ingredient_policy, save_ingredient_policy
 from .shifts import Shift, require_synced
 
 Id = Annotated[
@@ -50,6 +54,12 @@ class MenuVisibility(Body):
     password: SecretStr = Field(min_length=1, max_length=256)
 
 
+class IngredientPolicy(Body):
+    menu_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    allowed: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]]
+    password: SecretStr = Field(min_length=1, max_length=256)
+
+
 class Difference(Command):
     count_id: Id
     reason: str = Field(min_length=1, max_length=500)
@@ -80,11 +90,15 @@ class Line(Body):
     sku_id: Id
     catalog_version_id: Id
     note: str = Field(default="", max_length=200)
+    ingredients: dict[Id, Literal["normal", "none", "less", "extra"]] | None = Field(
+        default=None, max_length=60
+    )
     sauces: dict[Id, Literal["normal", "none", "less", "extra"]] = {}
     addons: list[Option] = Field(default_factory=list, max_length=20)
 
 
 class Payment(Command):
+    ingredient_policy_version: int | None = Field(default=None, ge=0, le=2**53 - 1)
     order_id: Id
     lines: list[Line] = Field(min_length=1, max_length=200)
     expected_minor: Money
@@ -98,6 +112,7 @@ class Payment(Command):
 
 
 class Review(Body):
+    confirm_original_price: bool = False
     original: Payment
     password: SecretStr = Field(min_length=1, max_length=256)
     reason: str = Field(min_length=1, max_length=500)
@@ -111,6 +126,8 @@ class Order(Command):
 class Progress(Order):
     action: Literal["accept", "start", "complete", "complete_drinks", "kitchen_fallback"]
     item_id: Id | None = None
+    password: SecretStr | None = Field(default=None, min_length=1, max_length=256)
+    reason: str | None = Field(default=None, max_length=200)
 
 
 class Remake(Order):
@@ -156,9 +173,10 @@ class Addon(Body):
     name: str = Field(min_length=1, max_length=80)
     unit_price_minor: Money
     active: bool
+    sku_ids: list[Id] | None = Field(default=None, min_length=1, max_length=500)
 
 
-def router(path: Path, erp_trust=None):
+def router(path: Path, erp_trust=None, *, check_attempts):
     routes = APIRouter(prefix="/api")
 
     def token(req):
@@ -177,8 +195,10 @@ def router(path: Path, erp_trust=None):
         return Shift(path, token(req), device, body.shift_id)
 
     @routes.get("/state")
-    def get_state(request: Request):
-        return realtime.state(path, token(request))
+    def get_state(request: Request, response: Response):
+        snapshot = realtime.state(path, token(request))
+        response.headers["X-POS-Time"] = now()
+        return snapshot
 
     @routes.get("/events")
     def events(request: Request):
@@ -186,7 +206,6 @@ def router(path: Path, erp_trust=None):
 
     @routes.post("/menu")
     async def menu(request: Request):
-        from fastapi.concurrency import run_in_threadpool
 
         raw = await request.body()
         if len(raw) > 8 * 1024 * 1024:
@@ -207,6 +226,23 @@ def router(path: Path, erp_trust=None):
                 raise DomainError("MENU_SELECTION_STALE")
             change_visibility(db, actor_id, menu, body.sku_ids, body.hidden)
         return {"changed": len(body.sku_ids)}
+
+    @routes.post("/menu/ingredient-policy")
+    def ingredient_policy(request: Request, body: IngredientPolicy):
+        with connection(path, write=True) as db:
+            actor_id = auth.require_owner(
+                db,
+                token(request),
+                auth.SensitiveAction.INGREDIENT_POLICY,
+                body.password.get_secret_value(),
+            )
+            instant = now()
+            settle_cutovers(db, instant)
+            menu = catalog(db, include_hidden=True, at=instant)
+            if body.menu_token != realtime.menu_token(db, menu):
+                raise DomainError("MENU_SELECTION_STALE")
+            save_ingredient_policy(db, actor_id, menu, body.allowed, at=instant)
+        return {"saved": True}
 
     @routes.post("/menu/clear")
     def clear_menu(request: Request, body: ClearMenu):
@@ -231,6 +267,8 @@ def router(path: Path, erp_trust=None):
             )
             if not archived.rowcount:
                 raise DomainError("MENU_RESET_STALE")
+            record_ingredient_policy(db, actor_id, {}, "menu_clear")
+            db.execute("DELETE FROM menu_cutovers")
             db.execute("DELETE FROM menu_imports")
             db.execute("DELETE FROM hidden_skus")
             db.execute("DELETE FROM availability")
@@ -239,6 +277,10 @@ def router(path: Path, erp_trust=None):
     @routes.get("/reports")
     def reports(request: Request):
         return archive.report(path, token(request))
+
+    @routes.get("/reports/daily")
+    def daily(request: Request, business_date: date | None = None, shift_id: Id | None = None):
+        return daily_reports.daily(path, token(request), business_date, shift_id)
 
     @routes.get("/fulfillment")
     def fulfillment(request: Request, business_date: date | None = None):
@@ -257,7 +299,6 @@ def router(path: Path, erp_trust=None):
 
     @routes.post("/receipts")
     async def receipt(request: Request):
-        from fastapi.concurrency import run_in_threadpool
 
         raw = await request.body()
         if len(raw) > 16 * 1024 * 1024:
@@ -271,16 +312,29 @@ def router(path: Path, erp_trust=None):
                 raise DomainError("OWNER_REQUIRED")
             if not body.name.strip() or not body.unit_price_minor:
                 raise DomainError("INVALID_INPUT")
-            params = (body.addon_id, body.version_id, body.name, body.unit_price_minor, body.active)
+            chosen = sorted(set(body.sku_ids)) if body.sku_ids else None
+            scope = json.dumps(chosen) if chosen else None
+            params = (
+                body.addon_id,
+                body.version_id,
+                body.name,
+                body.unit_price_minor,
+                body.active,
+                scope,
+            )
             old = db.execute(
-                "SELECT addon_id,version_id,name,unit_price_minor,active FROM addons WHERE version_id=?",
+                "SELECT addon_id,version_id,name,unit_price_minor,active,sku_ids FROM addons WHERE version_id=?",
                 (body.version_id,),
             ).fetchone()
             if old and tuple(old) != params:
                 raise DomainError("IDEMPOTENCY_CONFLICT")
             if not old:
+                if chosen and body.active:
+                    menu = catalog(db, include_hidden=True)
+                    if any(s not in menu or menu[s]["route"] != "kitchen" for s in chosen):
+                        raise DomainError("MENU_CHANGED")
                 db.execute(
-                    "INSERT INTO addons(addon_id,version_id,name,unit_price_minor,active) VALUES (?,?,?,?,?)",
+                    "INSERT INTO addons(addon_id,version_id,name,unit_price_minor,active,sku_ids) VALUES (?,?,?,?,?,?)",
                     params,
                 )
         return {"saved": True}
@@ -346,11 +400,12 @@ def router(path: Path, erp_trust=None):
         return shift.pay(
             body.command_id,
             body.order_id,
-            [line.model_dump() for line in body.lines],
+            [line.model_dump(exclude_none=True) for line in body.lines],
             tendered_minor=body.tendered_minor,
             bank_suffix=body.bank_suffix,
             expected_minor=body.expected_minor,
             captured_at=body.captured_at,
+            ingredient_policy_version=body.ingredient_policy_version,
             **approval,
         )
 
@@ -366,6 +421,7 @@ def router(path: Path, erp_trust=None):
             request,
             body.original,
             review_reason=body.reason,
+            confirm_original_price=body.confirm_original_price,
             password=body.password.get_secret_value(),
         )
 
@@ -374,13 +430,20 @@ def router(path: Path, erp_trust=None):
         return station(request, body).check_bank(body.order_id, body.bank_suffix, body.amount_minor)
 
     @routes.post("/progress")
-    def progress(request: Request, body: Progress):
+    async def progress(request: Request, body: Progress):
+        if body.action == "kitchen_fallback" and not check_attempts():
+            raise DomainError("TRY_AGAIN_LATER")
+        return await run_in_threadpool(record_progress, request, body)
+
+    def record_progress(request, body):
         return station(request, body).progress(
             body.command_id,
             body.order_id,
             body.action,
             revision=body.revision,
             item_id=body.item_id,
+            password=body.password.get_secret_value() if body.password else None,
+            reason=body.reason,
         )
 
     @routes.post("/handover")

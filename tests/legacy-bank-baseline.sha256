@@ -2,3 +2,4 @@
 410ad90721f2bc3869f9f3889ec78394d11bff5c5037db3edbf5c38454dbc04b  docs/pos/v1.3/contracts/data.schema.json
 cc73b95a83447055ab9b97f48f55f1f87207865b3afbaff7f7e909b22f7848da  pos_v2/event-1.1.schema.json
 bafb7e9c7036bc16773782951f9a071f8ca6aae7ce17613345ed4f1a386b0d04  pos_v2/exchange.py
+90f25b9eeba6c6d292ddf1ee22adb13571c979c89a28262e94650af35bc83f47  pos_v2/command-1.1.schema.json

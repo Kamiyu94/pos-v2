@@ -114,6 +114,7 @@ header .on:hover {
   color: var(--ink);
 }
 #tools {
+  flex-wrap: wrap;
   font-size: 0.85rem;
   gap: 4px;
 }
@@ -777,26 +778,84 @@ article small {
   display: inline-block;
   margin-left: 12px;
 }
-.shift-report table {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.shift-report th,
-.shift-report td {
-  padding: 10px 6px;
-  border-bottom: 1px solid var(--line);
-}
-.shift-report thead {
-  background: #edf7f1;
-}
-.shift-report td:last-child {
-  font-weight: 700;
-  color: var(--green);
-}
 @media (max-width: 510px) {
   .denoms {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.sound-box {
+  display: grid;
+  gap: 10px;
+  border: 1px solid #bfd4ca;
+  border-radius: 14px;
+  min-width: 0;
+  padding: 12px 16px;
+}
+.sound-box legend { font-weight: 750; padding: 0 6px }
+.sound-row { display: flex; align-items: center; gap: 12px; white-space: nowrap }
+.sound-row output { min-width: 3.2em; text-align: right }
+.sound-row input { padding: 0; accent-color: var(--green) }
+.sound-box small { color: #52635d }
+.sound-box .clip[hidden] { display: none }
+.emergency summary {
+  padding: 13px 10px;
+  color: var(--muted);
+  cursor: pointer;
+}
+#addon-targets .check { min-height: 48px }
+.sound-row select, .sound-row input { min-width: 0 }
+.sound-box input[type=file] { max-width: 100% }
+
+/* Daily reconciliation and the optional kitchen recipe. */
+.recipe summary, .breakdown summary {
+  min-height: 48px;
+  cursor: pointer;
+  padding: 12px 6px;
+  font-weight: 700;
+  color: var(--green);
+  touch-action: manipulation;
+}
+.recipe-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px }
+.recipe summary { padding-inline: 0 }
+.recipe {
+  font-size: .89rem;
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+}
+.recipe p, .breakdown p { padding: 4px 8px; overflow-wrap: anywhere }
+.breakdown { border-top: 1px solid var(--line); min-width: 0 }
+.breakdown summary small { font-weight: 500; color: var(--muted); margin-left: 12px }
+.breakdown[open] summary { background: #edf7f1; border-radius: 8px }
+.scroll-table { max-width: 100%; overflow-x: auto }
+.scroll-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+.scroll-table th, .scroll-table td {
+  text-align: right;
+  padding: 11px 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.scroll-table th:first-child { text-align: left; white-space: normal; overflow-wrap: anywhere }
+.scroll-table td:last-child { color: var(--green); font-weight: 700 }
+.scroll-table thead { color: var(--muted); font-size: .9rem }
+.daily-report, .daily-report .stack { grid-template-columns: minmax(0, 1fr) }
+.daily-report .record-filter { align-items: end }
+.daily-report .record-filter label { display: grid; gap: 6px; color: var(--muted) }
+.daily-report .panel { gap: 10px }
+.metrics { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px }
+.metrics div {
+  border-radius: 12px;
+  background: #eff6f2;
+  padding: 14px;
+  color: #45655c;
+  overflow-wrap: anywhere;
+}
+.metrics b { display: block; font-size: 1.2rem; margin-top: 6px; color: var(--ink) }
+.count-audit { border-left: 4px solid #92baa8; padding: 6px 12px; margin: 8px 0; overflow-wrap: anywhere }
+.count-audit p { padding: 0 }
+@media (max-width: 1000px) {
+  .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+}
+@media (max-width: 540px) {
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }

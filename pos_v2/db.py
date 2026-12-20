@@ -32,6 +32,11 @@ def _connect(path: Path):
 
 
 def prepare_menu_visibility(db):
+    # Existing add-on versions remain available for previously collected offline orders.
+    if not any(c["name"] == "sku_ids" for c in db.execute("PRAGMA table_info(addons)")):
+        db.execute(
+            "ALTER TABLE addons ADD COLUMN sku_ids TEXT CHECK(sku_ids IS NULL OR json_valid(sku_ids))"
+        )
     # Additive for existing TEST ledgers. ERP documents and sale events stay unchanged.
     db.execute("""CREATE TABLE IF NOT EXISTS menu_changes (
         seq INTEGER PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES users(id),
@@ -42,6 +47,64 @@ def prepare_menu_visibility(db):
     db.execute("""CREATE TABLE IF NOT EXISTS hidden_skus (
         sku_id TEXT PRIMARY KEY, change_seq INTEGER NOT NULL REFERENCES menu_changes(seq)
     ) STRICT""")
+
+    prepare_ingredient_policies(db)
+
+
+def prepare_ingredient_policies(db):
+    # Store-approved ingredients only. A ledger upgraded from an earlier TEST build starts empty.
+    db.execute("""CREATE TABLE IF NOT EXISTS ingredient_policies (
+        seq INTEGER PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES users(id),
+        changed_at TEXT NOT NULL, allowed TEXT NOT NULL CHECK(json_valid(allowed)),
+        origin TEXT NOT NULL DEFAULT 'owner'
+    ) STRICT""")
+    if not any(c["name"] == "origin" for c in db.execute("PRAGMA table_info(ingredient_policies)")):
+        db.execute(
+            "ALTER TABLE ingredient_policies ADD COLUMN origin TEXT NOT NULL DEFAULT 'owner'"
+        )
+
+    db.execute("""CREATE TABLE IF NOT EXISTS ingredient_payment_policies (
+        command_id TEXT PRIMARY KEY REFERENCES commands(command_id) DEFERRABLE INITIALLY DEFERRED,
+        policy_seq INTEGER NOT NULL REFERENCES ingredient_policies(seq),
+        inferred INTEGER NOT NULL CHECK(inferred IN (0,1))
+    ) STRICT""")
+    columns = {c["name"] for c in db.execute("PRAGMA table_info(ingredient_payment_policies)")}
+    if "client_policy_seq" not in columns:
+        db.execute(
+            "ALTER TABLE ingredient_payment_policies ADD COLUMN client_policy_seq INTEGER REFERENCES ingredient_policies(seq)"
+        )
+        # Before this migration every explicit version had to equal the effective version.
+        db.execute(
+            "UPDATE ingredient_payment_policies SET client_policy_seq=policy_seq WHERE inferred=0"
+        )
+    if "price_reviewed" not in columns:
+        db.execute(
+            "ALTER TABLE ingredient_payment_policies ADD COLUMN price_reviewed INTEGER NOT NULL DEFAULT 0 CHECK(price_reviewed IN (0,1))"
+        )
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='menu_cutovers'"
+    ).fetchone():
+        db.execute("""CREATE TABLE menu_cutovers (
+            effective_at TEXT PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES users(id)
+        ) STRICT""")
+        # On upgrade replay gaps since the last grant as well as future cutovers.
+        # The store has a single owner and only that account can import menus.
+        latest = db.execute(
+            "SELECT changed_at FROM ingredient_policies ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+        since = latest[0] if latest else now()
+        for row in db.execute("""SELECT json_extract(p.value,'$.effective_at') AS starts,
+            json_extract(m.receipt,'$.imported_at') AS imported, u.id
+            FROM menu_imports m, json_each(m.document,'$.data.products') p, users u
+            WHERE u.username='owner'"""):
+            starts = (
+                datetime.fromisoformat(row["starts"])
+                .astimezone(UTC)
+                .isoformat(timespec="microseconds")
+            )
+            for at in (row["imported"], starts):
+                if at > since and at >= row["imported"]:
+                    db.execute("INSERT OR IGNORE INTO menu_cutovers VALUES (?,?)", (at, row["id"]))
 
 
 def initialize(path: Path, store_id: str, owner_password: str, worker_password: str):

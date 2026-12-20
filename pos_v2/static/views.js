@@ -8,11 +8,11 @@ export const btn = (action, label, style = '', id = '', disabled = false) =>
   `<button type="button" data-action="${action}" data-id="${esc(id)}" class="${style}" ${disabled ? 'disabled' : ''}>${esc(label)}</button>`
 export const empty = (msg) => `<div class="empty"><img src="/bowl.svg" alt="">${msg}</div>`
 export const total = (rows) => rows.reduce((sum, row) => sum + row.due, 0)
-const passwordField = (id, label) => `
+export const passwordField = (id, label, name = 'password') => `
   <div class="password-field">
     <label for="${id}">${label}</label>
     <div class="password-control">
-      <input id="${id}" name="password" type="password" required maxlength="256" autocomplete="off"
+      <input id="${id}" name="${name}" type="password" required maxlength="256" autocomplete="off"
         autocapitalize="none" autocorrect="off" spellcheck="false">
       <button type="button" class="password-toggle" aria-controls="${id}" aria-label="顯示密碼" aria-pressed="false">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -31,9 +31,9 @@ export const suffix =
   '<label>轉帳末 4 或 5 碼<input name="suffix" inputmode="numeric" pattern="[0-9]{4,5}" maxlength="5" required autocomplete="off"></label>'
 export const sauceLabels = { normal: '正常', none: '不加', less: '少量', extra: '加量' }
 export const difference = (delta) =>
-  delta === 0 ? '相符' : (delta < 0 ? '現金短少 ' : '現金溢收 ') + money(Math.abs(delta))
+  delta === 0 ? '帳實相符 $0' : (delta < 0 ? '現金短少 ' : '現金溢收 ') + money(Math.abs(delta))
 export const bankDifference = (delta) =>
-  delta == null ? '待核對' : delta === 0 ? '銀行相符' : (delta < 0 ? '銀行短少 ' : '銀行溢收 ') + money(Math.abs(delta))
+  delta == null ? '待核對' : delta === 0 ? '銀行相符 $0' : (delta < 0 ? '銀行短少 ' : '銀行溢收 ') + money(Math.abs(delta))
 
 export function bankSummary(bank) {
   if (!bank) return '<p>舊版關帳檔未記錄銀行實收與差額</p>'
@@ -51,7 +51,7 @@ export const counts = (available = null) =>
         ? available.find((r) => r.denomination_minor === 100 * n)?.count || 0
         : 100000
       return `<label>$${n} ×<input type="number" inputmode="numeric" min="0" max="${max}" name="${n}" placeholder="0" ${max ? '' : 'disabled'}>
-        ${available ? `<small>實盤 ${max} · 應取出數量 <b data-withdraw="${n}">${max}</b></small>` : ''}</label>`
+        ${available ? `<small>實盤 ${max} · 應取出數量 <b data-withdraw="${n}">${max}</b><br><span data-subtotal="${n}"></span></small>` : ''}</label>`
     })
     .join('')}</div><strong id="subtotal">合計 $0</strong>`
 export const quantity = (data) =>
@@ -77,6 +77,7 @@ const orderLabel = (o) => {
 }
 const extra = (line) =>
   [
+    ...(line.ingredients || []).map((i) => i.name + sauceLabels[i.level]),
     ...line.addons.map((a) => a.name + ' × ' + a.count),
     ...line.sauces.map((s) => s.name + sauceLabels[s.level]),
     line.note,
@@ -162,7 +163,7 @@ export function register(s, cart, expanded) {
 
 export function config(s, owner, expanded) {
   return `<section class="stack"><div class="row"><h1>菜單與售完</h1>
-    ${owner ? `<div class="actions">${s.menu_version ? btn('manage-menu', '管理菜單') : ''}${btn('import', '匯入 ERP 菜單', 'primary')}</div>` : ''}</div>
+    ${owner ? `<div class="actions">${s.menu_version ? btn('manage-menu', '管理菜單') + btn('ingredient-policy', '免費加量設定') : ''}${btn('import', '匯入 ERP 菜單', 'primary')}</div>` : ''}</div>
     ${stockGroups(s.menu, 'stock', expanded, (m) => `<div class="panel row"><b>${esc(m.name)} · ${esc(m.size)}</b>
       ${btn('stock', m.sold_out ? '恢復供應' : '設為售完', m.sold_out ? 'accent' : '', m.sku_id, !s.shift_id || s.counted)}</div>`,
       s.removed_menu?.length ? '請到「管理菜單 → 已移除」恢復品項。' : '尚未匯入商品')}
@@ -171,6 +172,7 @@ export function config(s, owner, expanded) {
         ? `<div class="row"><h2>付費加料</h2>${btn('addon', '＋ 新增加料')}</div>
     <div class="board">${[...s.addons, ...(s.inactive_addons || [])].map((a) =>
       `<div class="panel stack addon"><b>${esc(a.name)} · ${money(a.unit_price_minor)}${a.active ? '' : '（已停用）'}</b>
+        <small>${a.sku_ids ? '指定 ' + a.sku_ids.length + ' 種餐點規格' : '全部餐點（不含飲品）'}</small>
         <div class="actions">${btn('edit-addon', '編輯', '', a.addon_id)}
         ${btn('toggle-addon', a.active ? '停用' : '啟用', '', a.addon_id)}</div></div>`).join('')}</div>`
         : ''
@@ -240,7 +242,7 @@ function ticketActions(o, owner, locked) {
       if (todo.some((i) => i.route === 'cashier_drink'))
         actions.push(btn('complete_drinks', '飲品完成', 'primary', o.id))
       if (todo.some((i) => i.route === 'kitchen'))
-        actions.push(btn('kitchen_fallback', '廚房離線代完成', 'fallback', o.id))
+        actions.push(`<details class="emergency"><summary>店主應急</summary>${btn('kitchen_fallback', '廚房離線代完成', 'fallback', o.id)}</details>`)
     } else if (todo.every((i) => i.status === 'queued'))
       actions.push(btn('accept', '接單', 'primary', o.id))
     else if (todo.every((i) => i.status === 'accepted'))
@@ -261,16 +263,27 @@ function ticketActions(o, owner, locked) {
   return actions.length ? `<div class="actions">${actions.join('')}</div>` : ''
 }
 
+function recipe(i) {
+  if (i.route !== 'kitchen' || i.cancelled) return ''
+  if (!i.recipe) return '<small>原始配方未記錄</small>'
+  const groups = [['ingredients','基本配料'],['sauces','基本醬料']].map(([kind,label]) =>
+    `<details class="recipe" data-fold="${i.id}-${kind}"><summary>${label}（${i.recipe[kind].length}）</summary>
+    <p>${i.recipe[kind].map(esc).join('、') || '無'}</p></details>`).join('')
+  return `<div class="recipe-pair">${groups}</div>`
+}
+
 function ticket(o, owner, locked) {
   return `<article class="ticket stack ${o.status}" data-revision="${o.revision}"><div class="row"><strong class="number">#${esc(o.number)}</strong>
-    <small>${new Date(o.at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })}</small>
+    ${o.remake ? `<b class="remake-tag">第 ${o.remake_number} 次補做 · ${time(o.remake.at)}</b>` : `<small>${time(o.at)}</small>`}
     <span class="tag status">${o.refund_pending ? '待退現' : orderLabel(o)}</span></div>
-    ${o.remake ? `<div class="remake-entry"><b>補做 · ${esc(o.remake.reason)}</b>${remakeTimes(o.remake)}</div>` : ''}
+    ${o.remake ? `<div class="remake-entry"><b>補做 · ${esc(o.remake.reason)}</b><small>原始下單時間　${time(o.at)}</small>
+      ${o.remake.completed_at ? `<b>補做完成 ${time(o.remake.completed_at)} · 待出餐</b>` : ''}</div>` : ''}
     <div>${o.lines
       .map(
         (i) => `<div class="line"><div class="row"><b>${i.remake ? '<span class="remake-tag">補做</span> ' : ''}${lineTitle(i)}</b>
         ${i.cancelled ? '<span class="error">已取消</span>' : !owner && !o.refund_pending && i.status === 'started' ? btn('finish', '完成', '', o.id + ':' + i.id) : `<small>${progressLabel(i)}</small>`}</div>
-        ${extra(i) ? `<div class="note">${esc(extra(i))}</div>` : ''}</div>`,
+        ${extra(i) ? `<div class="note">${esc(extra(i))}</div>` : ''}
+        ${owner ? '' : recipe(i)}</div>`,
       )
       .join('')}</div>
     ${owner ? `<div class="row muted"><span>${o.method === 'cash' ? '現金' : '轉帳 · ' + esc(o.bank_suffix)} ${o.refunded_minor ? '已退 ' + money(o.refunded_minor) : ''}</span><b>${money(o.received_minor - o.refunded_minor)}</b></div>` : ''}
@@ -306,7 +319,7 @@ function remakeHistory(o) {
 }
 
 function recordCard(o, owner, live) {
-  const handed = o.handovers.map(time).join('、')
+  const handed = o.original_handed_at
   const amounts = `<div class="row summary">
     <span>${o.method === 'cash' ? '現金' : o.bank_suffix ? '轉帳 · ' + esc(o.bank_suffix) : '轉帳'} ${money(o.received_minor)}
       ${o.needs_check ? '<b class="error">待核對</b>' : ''}
@@ -317,15 +330,15 @@ function recordCard(o, owner, live) {
   const current = live.get(o.id)
   return `<article class="ticket record ${o.status}">
     <div class="row"><b>第 ${o.shiftNumber} 班</b><strong class="number">#${esc(o.number)}</strong>
-      <small>下單 ${time(o.at)}</small><span class="tag">${orderLabel(o)}</span></div>
+      <small>原始下單 ${time(o.at)}</small><span class="tag">${orderLabel(o)}</span></div>
     ${o.lines.map(i => `<div class="record-line">
       <div class="row"><b>${lineTitle(i)} ${i.cancelled ? '（已取消）' : ''}</b>
       ${money(i.due_minor)}</div>
       ${extra(i) ? `<p class="note">${esc(extra(i))}</p>` : ''}
-      <small>${i.completions?.map(t => (t.cashier && i.route === 'kitchen' ? '代完成 ' : '完成 ') + time(t.at)).join('、') || (i.cancelled ? '未完成即取消' : progressLabel(i))}</small>
+      <small>${i.completions?.map(t => (t.round ? '第 ' + t.round + ' 次補做' : '原製作') + (t.cashier && i.route === 'kitchen' ? '代完成 ' : '完成 ') + time(t.at) + (t.reason ? ' · ' + esc(t.reason) : '')).join('、') || (i.cancelled ? '未完成即取消' : progressLabel(i))}</small>
     </div>`).join('')}
+    <p>原始出餐時間　${handed ? time(handed) : '無出餐紀錄'}</p>
     ${remakeHistory(o)}
-    ${handed ? `<p>出餐時間　${handed}</p>` : ''}
     ${(o.refunds || []).map(r => `<p class="error">退款 ${money(r.amount_minor)} · ${r.reason ? esc(r.reason) + ' · ' : ''}${r.delivered_at ? time(r.delivered_at) + ' 已退現' : '待退現'}</p>`).join('')}
     ${amounts}
     ${owner && current && current.revision === o.revision ? ticketActions(current, true, false) : ''}</article>`
@@ -388,6 +401,7 @@ export function queueList(rows) {
   const explanations = {
     MENU_CHANGED: '菜單已更新，請核對收款時的品項和原價。',
     SOLD_OUT: '餐點已售完，請確認實際供餐與收款。',
+    INGREDIENT_PAID: '配料目前不允許免費加量。請店主核對原單與已收金額。主機會核對收款當時的授權。請勿重複收款。',
     IDEMPOTENCY_CONFLICT: '命令編號與主機紀錄衝突，請下載原單交由維護人員對帳。勿再收款。',
     ACK_MISMATCH: '主機回覆與原單不符，請下載原單核對。',
     ORDER_ALREADY_PAID: '此單號已付款，請下載原單核對。',
@@ -401,53 +415,120 @@ export function queueList(rows) {
     <strong class="${error ? 'error' : ''}">${status === 'pending' ? '等待補傳' : '待人工處理'}</strong></div>
     <p>${snapshot.map((i) => esc(i.title) + ' ' + esc(i.detail) + ' ' + money(i.due_minor)).join('、') || '舊版待核對訂單'}</p>
     <small>訂單 ${esc(body.order_id)} · ${esc(new Date(created).toLocaleDateString('zh-TW'))}</small>
+    ${body.lines?.some(line => Object.values(line.ingredients || {}).includes('extra')) ?
+      `<small>免費加量 · ${body.ingredient_policy_version ? '收款時設定第 ' + esc(body.ingredient_policy_version) + ' 版' : '舊版原單，依收款時間核對授權'}</small>` : ''}
     ${error ? `<p class="error">${esc(explanations[error] || '請下載原單交由維護人員核對。')}（${esc(error)}）</p>` : ''}
-    <div class="actions">${['MENU_CHANGED', 'SOLD_OUT'].includes(error) ? btn('review', '店主核對原價', 'accent', seq) : ''}
+    <div class="actions">${['MENU_CHANGED', 'SOLD_OUT', 'INGREDIENT_PAID'].includes(error) ? btn('review', '店主核對原價', 'accent', seq) : ''}
     ${error ? btn('retry', '重送原單', '', seq) : ''}${btn('save', '下載原單', '', seq)}</div></article>`,
       )
       .join('') || empty(rows ? '已全部同步' : '無法讀取本機訂單')
   }</section>`
 }
-function shiftReport(s, number) {
-  const retained = new Map(s.retained.map((d) => [d.denomination_minor, d.count]))
-  const rows = s.denominations.filter((d) => d.count).reverse().map((d) => {
+function grid(headings, rows, className = '') {
+  return `<div class="scroll-table"><table class="${className}"><thead><tr>${headings.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(cells => `<tr>${cells.map((v, i) => i ? `<td>${v}</td>` : `<th scope="row">${v}</th>`).join('')}</tr>`).join('')}</tbody></table></div>`
+}
+
+export function bankLines(rows, key = 'current') {
+  if (!rows.length) return ''
+  const sum = key => money(rows.reduce((n, r) => n + r[key], 0))
+  return `<details class="breakdown" data-fold="bank-${key}">
+    <summary>轉帳明細 · ${rows.length} 筆　${sum('amount')}</summary>
+    ${grid(['單號','末碼','應入帳','另退現金','單筆核對'], rows.map(r =>
+      ['#' + esc(r.number),esc(r.suffix),money(r.amount), money(r.refund) +
+        (r.pending ? '（待退 ' + money(r.pending) + '）' : ''), r.checked ? '已核對' : '<b class="error">待核對</b>']))}
+    <p>應入帳合計 ${sum('amount')}　另已退現 ${sum('refund')}，退現只從現金扣除。</p></details>`
+}
+
+function approval(a, label) {
+  if (!a) return ''
+  return `<p>${a.actor === 'owner' ? '店主' : esc(a.actor)} 於 ${time(a.at)} 核准${a.reason ? ` · ${label}差額核准原因　${esc(a.reason)}` : ''}</p>`
+}
+
+function shiftReport(s) {
+  const open = s.status === 'open'
+  const retained = new Map((s.retained || []).map(d => [d.denomination_minor,d.count]))
+  const counted = (s.denominations || []).filter(d => d.count).reverse()
+  const rows = counted.map(d => {
     const keep = retained.get(d.denomination_minor) || 0
-    return `<tr><th>${money(d.denomination_minor)}</th><td>${d.count}</td><td>${keep}</td><td>${d.count - keep}</td></tr>`
+    return [money(d.denomination_minor),d.count,keep,d.count - keep,money((d.count - keep) * d.denomination_minor)]
   })
-  return `<details class="shift-report summary" data-shift="${s.id}">
-    <summary>第 ${number} 班 · ${s.sales} 筆 · 營業淨額 ${money(s.revenue)}
-      <span class="${s.difference_minor ? 'error' : ''}">${s.status === 'normal' ? '正常關帳' : '例外關帳'} · ${s.difference_minor ? difference(s.difference_minor) : '現金相符'}</span>
-      ${s.bank_reconciliation ? `<span class="${s.bank_reconciliation.difference_minor ? 'error' : ''}">${bankDifference(s.bank_reconciliation.difference_minor)}</span>` : ''}
-    </summary>
+  const audits = s.counts.map((c,i) => `<div class="count-audit"><b>${i ? '覆點' : '初點'} · ${time(c.at)}　${money(c.total_minor)}　${difference(c.difference_minor)}</b>
+    <p>${c.denominations.filter(d => d.count).reverse().map(d => money(d.denomination_minor) + ' × ' + d.count).join('　') || '各面額數量皆為 0'}</p>${approval(c.approval,'現金')}</div>`).join('')
+  const statusText = open ? '營業中' : s.status === 'normal' ? '正常關帳' : '例外關帳'
+  return `<details class="shift-report summary" data-fold="shift-${s.id}" data-shift="${s.id}">
+    <summary>第 ${s.number} 班 · ${s.sales} 筆 · 營業淨額 ${money(s.revenue)}
+      <span class="${s.difference_minor ? 'error' : ''}">${statusText}${open ? '' : ' · ' + difference(s.difference_minor)}</span>
+      ${s.bank_reconciliation ? `<span class="${s.bank_reconciliation.difference_minor ? 'error' : ''}">${bankDifference(s.bank_reconciliation.difference_minor)}</span>` : ''}</summary>
     <div class="stack">
-      <p>開班零用金 ${money(s.opening_minor)}　現金淨收 ${money(s.cash)}　應有現金 ${money(s.expected_minor)}　實盤現金 ${money(s.actual_minor)}</p>
-      ${s.difference_reason ? `<p class="error">現金差額核准原因　${esc(s.difference_reason)}</p>` : ''}
-      ${bankSummary(s.bank_reconciliation)}
-      <p>${s.bank_reconciliation ? '' : `轉帳總額 ${money(s.bank)}　`}退款金額 ${money(s.refund)}（已從現金扣除）</p>
-      <b>保留零用金 ${money(s.retained_minor)}　總應取出金額 ${money(s.withdrawn_minor)}</b>
-      ${rows.length ? `<table><thead><tr><th>面額</th><th>實盤數量</th><th>保留數量</th><th>應取出數量</th></tr></thead>
-        <tbody>${rows.join('')}</tbody></table>` : '<p>本班未盤得現金</p>'}
-      <div class="row"><small>${s.financial_state ? 'ERP 帳務 ' + esc(s.financial_state) + ' · 庫存 ' + esc(s.inventory_state) : '未收到 ERP 回條'}</small>
-      ${btn('export', '下載關帳 ZIP', '', s.id)}</div>
+      <p>開班 ${time(s.opened_at)}　${open ? '尚未關帳' : '關帳 ' + time(s.closed_at)}　有效 ${s.valid || 0} 筆</p>
+      <p>現金淨收 ${money(s.cash)}　轉帳總額 ${money(s.bank)}　退款金額 ${money(s.refund)}（已從現金扣除）${s.pending ? '　待退現 ' + money(s.pending) : ''}</p>
+      ${s.counts.length ? `<p>開班零用金 ${money(s.opening_minor)}${open ? '' : `　應有現金 ${money(s.expected_minor)}　實盤現金 ${money(s.actual_minor)}`}</p>` : ''}
+      ${audits}
+      ${s.difference_reason && !s.counts.at(-1)?.approval ? `<p class="error">現金差額核准原因　${esc(s.difference_reason)}</p>` : ''}
+      ${rows.length ? grid(['面額','實盤數量','保留數量','應取出數量','取出小計'], rows, 'withdrawals') : ''}
+      ${open ? '' : `<b>保留零用金 ${money(s.retained_minor)}　取出 ${rows.reduce((sum,r) => sum+r[3],0)} 張／枚　總應取出金額 ${money(s.withdrawn_minor)}</b>`}
+      ${bankSummary(s.checks.length ? {...s.bank_reconciliation,reason:null} : s.bank_reconciliation)}
+      ${s.checks.map((b,i) => `<div>第 ${i+1} 次核對 · ${time(b.at)}　實收 ${money(b.actual_minor)}　${bankDifference(b.difference_minor)}${approval(b.approval,'銀行')}</div>`).join('')}
+      ${bankLines(s.transfers, s.id)}
+      ${open ? '' : `<div class="row"><small>${s.financial_state ? 'ERP 帳務 ' + esc(s.financial_state) + ' · 庫存 ' + esc(s.inventory_state) : '未收到 ERP 回條'}</small>
+        ${btn('export', '下載關帳 ZIP', '', s.id)}</div>`}
     </div>
   </details>`
 }
 
-export function reports(rows) {
-  const days = new Map()
-  for (const row of rows) {
-    if (!days.has(row.business_date)) days.set(row.business_date, [])
-    days.get(row.business_date).push(row)
-  }
-  return `<section class="stack"><div class="row"><h1>每日報表</h1>${btn('receipt', '匯入 ERP 簽章回條')}</div>
-  <p class="muted">僅列已關帳班次，金額已扣除退款。</p>${
-    [...days]
-      .map(([date, shifts]) => {
-        const sum = (k) => shifts.reduce((n, s) => n + s[k], 0)
-        return `<article class="panel stack"><div class="row"><h2>${esc(date)} · ${sum('sales')} 筆</h2><b class="price">${money(sum('revenue'))}</b></div>
-    <p>現金淨收 ${money(sum('cash'))}　銀行轉帳 ${money(sum('bank'))}　已退現 ${money(sum('refund'))}</p>
-    ${shifts.map((s, i) => shiftReport(s, shifts.length - i)).join('')}</article>`
-      })
-      .join('') || empty('尚無已關帳班次')
-  }</section>`
+function salesGroups(data) {
+  const groups = data.categories.map((c,n) => {
+    const sizes = Object.entries(c.sizes).map(([name,num]) => esc(name) + ' ' + num).join('　')
+    return `<details class="breakdown" data-fold="group-${n}-${esc(c.name)}">
+      <summary>${esc(c.name)} · ${c.quantity} 份　${money(c.amount)} <small>${sizes}</small></summary>
+      ${c.products.length ? grid(['品項','規格','成交單價','銷量','小計'], c.products.map(p =>
+        [esc(p.name),esc(p.size),money(p.price),p.quantity,money(p.amount)])) : '<p>本次查詢沒有有效銷售。</p>'}
+    </details>`
+  }).join('')
+  const addons = data.addons.length ? grid(['加料','單價','數量','小計'],data.addons.map(a =>
+    [esc(a.name),money(a.price),a.quantity,money(a.amount)])) : '<p>沒有付費加料。</p>'
+  return `<section class="panel stack"><div class="row"><h2>商品銷售 · ${data.totals.quantity} 份</h2>
+    <b>商品 ${money(data.totals.product_amount)} ＋ 加料 ${money(data.totals.addon_amount)}</b></div>
+    ${groups || '<p>尚無銷售。</p>'}
+    <details class="breakdown" data-fold="extras"><summary>付費加料 · ${data.addons.reduce((sum,a)=>sum+a.quantity,0)} 份　${money(data.totals.addon_amount)}</summary>${addons}</details>
+    <small>依成交時的規格、版本與單價分列，取消及免費補做不計入銷量。加料另列，合計只計一次。</small></section>`
+}
+
+function exceptions(data) {
+  const t = data.totals
+  const ref = r => `第 ${r.shift} 班 · #${esc(r.order)}　${time(r.at)}`
+  return `<section class="panel stack"><h2>取消、退款與補做</h2>
+    <details class="breakdown" data-fold="refunds"><summary>整筆取消 ${t.cancelled} 筆 · 部分取消 ${t.partial} 筆 · 共 ${t.cancelled_items} 份</summary>
+    ${data.refunds.map(r => `<div class="count-audit"><b>${ref(r)}　${r.delivered_at ? '已退現 ' + time(r.delivered_at) : '待退現'}　${money(r.amount)}</b>
+        <p>${esc(r.reason)}</p>${r.items.map(i=>`<p>${esc(i.name)}　${money(i.amount)}</p>`).join('')}</div>`).join('') || '沒有取消或退款。'}</details>
+    <details class="breakdown" data-fold="remakes"><summary>免費補做 ${data.remakes.length} 次 · ${t.remade_items} 份</summary>
+    ${data.remakes.map(r => `<div class="count-audit"><b>${ref(r)}　第 ${r.round} 次補做</b>
+        <p>${esc(r.reason)}</p>${r.items.map(i=>`<p>${esc(i)}</p>`).join('')}</div>`).join('') || '沒有補做。'}</details></section>`
+}
+
+export function reports(data, state, offline) {
+  const t = data.totals
+  const amount = key => money(t[key])
+  const day = data.business_date
+  return `<section class="stack daily-report">
+    <div class="row"><h1>每日報表</h1>${btn('receipt', '匯入 ERP 簽章回條', '', '', offline)}</div>
+    <div class="record-filter">
+      <label>營業日<input id="report-day" type="date" max="${state.today}" value="${day}"></label>
+      ${btn('report-date','今天','','today')}${btn('report-date','昨天','','yesterday')}
+      ${state.shift_day && state.shift_day !== day ? btn('report-date','營業中班次','','active') : ''}
+      <label>班次<select id="report-shift"><option value="">全部班次</option>
+        ${data.choices.map(s=>`<option value="${s.id}" ${s.id === data.shift_id ? 'selected' : ''}>第 ${s.number} 班 · ${s.closed ? '已關帳':'營業中'}</option>`).join('')}
+      </select></label></div>
+    ${offline ? '<b class="error">目前離線，顯示上次查詢結果。</b>' : ''}
+    ${data.shifts.length ? `<section class="panel stack report-numbers">
+      <div class="row"><h2>${day} · ${data.shift_id ? '本班' : '全日'}${data.shifts.some(s=>s.status==='open') ? ' · 營業中' : ''}</h2>
+        <strong class="price">營業淨額 ${amount('revenue')}</strong></div>
+      <div class="metrics">${[['原始收款',amount('received')],['已退現',amount('refund')],['待退現',amount('pending')],
+        ['現金淨收',amount('cash')],['銀行轉帳',amount('bank')],['有效訂單',t.valid + ' / ' + t.sales + ' 筆']].map(([label,v])=>`<div>${label}<b>${v}</b></div>`).join('')}</div>
+      <small>只計入已同步訂單。營業淨額已扣核准退款，現金淨收只扣已退現款。零用金和盤點差額不計入營收。</small>
+      ${t.product_amount + t.addon_amount !== t.revenue ? '<b class="error">商品與營收合計不符，請核對交易明細。</b>' : ''}
+      </section>${salesGroups(data)}${exceptions(data)}
+      <section class="panel stack"><h2>班次明細</h2>${data.shifts.map(shiftReport).join('')}</section>` : empty('所選營業日沒有班次')}
+    </section>`
 }

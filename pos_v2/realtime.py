@@ -1,6 +1,7 @@
 """SSE invalidations carry no order data. Both reconnects and polling use the same snapshot."""
 
 import asyncio
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid5
 
@@ -8,11 +9,18 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
 from .auth import current, token_hash
-from .catalog import catalog, hidden_skus
+from .catalog import SaleMenus, catalog, hidden_skus, recipe_labels, settle_cutovers
 from .contracts import DomainError, digest
-from .db import connection
+from .db import connection, now
 from .ledger import read_events
-from .orders import addons, preparation_status, project, unchecked
+from .orders import (
+    addons,
+    ingredient_options,
+    ingredient_policy,
+    preparation_status,
+    project,
+    unchecked,
+)
 from .shifts import _approval, _balance, bank_balance
 
 
@@ -29,25 +37,31 @@ def menu_revision(db):
         coalesce((SELECT max(version) FROM menu_imports),0)""").fetchone()[0]
 
 
+def menu_edits(db):
+    return db.execute("""SELECT
+        coalesce((SELECT max(seq) FROM menu_changes),0) +
+        coalesce((SELECT max(seq) FROM ingredient_policies),0)""").fetchone()[0]
+
+
 def menu_token(db, menu):
     # Also catch scheduled price changes without invalidating selections on unrelated orders.
-    seq = db.execute("SELECT coalesce(max(seq),0) FROM menu_changes").fetchone()[0]
+    seq = menu_edits(db)
     active = sorted((sku, p["catalog_version_id"]) for sku, p in menu.items() if p["sellable"])
     return digest([menu_revision(db), seq, [list(pair) for pair in active]])
 
 
 def cursor(db):
     row = db.execute(
-        """SELECT coalesce(max(event_seq),0), ? + (SELECT coalesce(max(seq),0) FROM menu_changes),
+        """SELECT coalesce(max(event_seq),0), ?,
         (SELECT coalesce(max(seq),0) FROM addons),
         (SELECT count(*) FROM bank_checks), (SELECT count(*) FROM quarantined)
         FROM events""",
-        (menu_revision(db),),
+        (menu_revision(db) + menu_edits(db),),
     ).fetchone()
     return "-".join(map(str, row))
 
 
-def _view(row, owner, unverified, sauces, *, record):
+def _view(row, owner, unverified, sauces, menus, *, record):
     full = owner or record
     order = row["order"]
     lines = []
@@ -63,6 +77,7 @@ def _view(row, owner, unverified, sauces, *, record):
             remake=selected,
             status=row["items"][key],
             cancelled=key in row["cancelled"],
+            ingredients=item.get("ingredient_changes", []),
             addons=[{"name": a["name"], "count": a["count"]} for a in item["addons"]],
             sauces=[
                 {"name": sauces.get((key, s["sauce_id"]), s["sauce_id"]), "level": s["level"]}
@@ -70,12 +85,15 @@ def _view(row, owner, unverified, sauces, *, record):
                 if s["level"] != "normal"
             ],
         )
+        if not record and item["route"] == "kitchen" and not line["cancelled"]:
+            line["recipe"] = recipe_labels(menus.resolve(item, row["at"])[2])
         if full:
             line["due_minor"] = item["due_minor"]
         lines.append(line)
     result = {k: row[k] for k in ("id", "revision", "number", "at", "status")}
     result.update(
         lines=lines,
+        remake_number=len(row["remakes"]),
         remake=row["remakes"][-1] if row["remake_items"] else None,
         remake_reason=row["remedy"]["reason"] if row["remedy"] else None,
         refund_pending=bool(row["refund"]),
@@ -114,8 +132,9 @@ def _shift_orders(db, shift_id, history, owner, *, record=False):
     }
     unverified = {e["entity_id"] for e in unchecked(db, history)} if owner or record else set()
     orders = []
+    menus = SaleMenus(db) if not record else None
     for row in project(history).values():
-        visible = _view(row, owner, unverified, sauces, record=record)
+        visible = _view(row, owner, unverified, sauces, menus, record=record)
         if owner or visible["lines"]:
             orders.append(visible)
     return orders
@@ -131,6 +150,7 @@ def _record_shift(db, shift, number, owner, cashier):
     orders = _shift_orders(db, shift["id"], events, owner, record=True)
     by_id = {o["id"]: o for o in orders}
     lines = {(o["id"], i["id"]): i for o in orders for i in o["lines"]}
+    rounds = {}
     for order in orders:
         order["handovers"] = []
     for event in events:
@@ -138,13 +158,22 @@ def _record_shift(db, shift, number, owner, cashier):
         if not order:
             continue
         kind, payload, at = event["event_type"], event["payload"], event["occurred_at"]
-        if kind in ("item_completed", "drink_ready"):
+        if kind == "remedy_created":
+            rounds[order["id"]] = rounds.get(order["id"], 0) + 1
+        elif kind in ("item_completed", "drink_ready"):
             item = lines[(order["id"], payload["item_id"])]
             item.setdefault("completions", []).append(
-                {"at": at, "cashier": event["actor_id"] == cashier}
+                {
+                    "at": at,
+                    "round": rounds.get(order["id"], 0),
+                    "cashier": event["actor_id"] == cashier,
+                    "reason": event.get("correction_reason"),
+                }
             )
         elif kind == "order_handed_over":
             order["handovers"].append(at)
+            if not rounds.get(order["id"]):
+                order["original_handed_at"] = at
         elif kind == "refund_approved":
             refund = {"at": at, "amount_minor": payload["calculation"]["refund_minor"]}
             if owner:
@@ -189,12 +218,32 @@ def fulfillment(path, token, business_date=None):
         }
 
 
+@contextmanager
+def _menu_snapshot(path, token):
+    # Reads normally stay read-only. Upgrade only for a due recipe, rechecking in the writer.
+    for write in (False, True):
+        with connection(path, write=write) as db:
+            actor = current(db, token)
+            instant = now()
+            if (
+                not write
+                and db.execute(
+                    "SELECT 1 FROM menu_cutovers WHERE effective_at<=?", (instant,)
+                ).fetchone()
+            ):
+                continue
+            if write:
+                settle_cutovers(db, instant)
+            yield db, actor, instant
+            return
+
+
 def state(path, token):
-    with connection(path) as db:
-        actor = current(db, token)
+    with _menu_snapshot(path, token) as (db, actor, instant):
         owner = actor["username"] == "owner"
-        menu = catalog(db, include_hidden=True)
+        menu = catalog(db, include_hidden=True, at=instant)
         hidden = hidden_skus(db)
+        version, grants = ingredient_policy(db) if owner else (0, frozenset())
         removed = []
         shift = db.execute("SELECT * FROM shifts WHERE last_seq IS NULL").fetchone()
         sold = {r[0] for r in db.execute("SELECT sku_id FROM availability WHERE unavailable=1")}
@@ -220,6 +269,7 @@ def state(path, token):
                     price_minor=p["price_minor"],
                     catalog_version_id=p["catalog_version_id"],
                     sauces=p["sauces"],
+                    ingredients=ingredient_options(p, grants),
                 )
             if sku in hidden:
                 removed.append(item)
@@ -231,10 +281,12 @@ def state(path, token):
             "cursor": cursor(db),
             "menu": variants,
             "shift_id": shift["id"] if shift else None,
+            "shift_day": shift["business_date"] if shift else None,
             "orders": [],
             "counted": False,
         }
         if owner:
+            result["ingredient_policy_version"] = version
             result["removed_menu"] = removed
             result["menu_token"] = menu_token(db, menu)
             result["menu_version"] = db.execute("SELECT max(version) FROM menu_imports").fetchone()[

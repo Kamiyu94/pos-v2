@@ -9,7 +9,8 @@ from uuid import UUID
 
 from .auth import current
 from .contracts import DomainError, canonical, parse_json
-from .db import connection, now
+from .db import connection, now, prepare_ingredient_policies
+from .orders import sync_ingredient_policy
 
 
 def price_minor(value):
@@ -205,7 +206,8 @@ def apply_menu(path, token, raw: bytes):
     ) as exc:
         raise DomainError("MENU_INVALID") from exc
     with connection(path, write=True) as db:
-        if current(db, token)["username"] != "owner":
+        actor = current(db, token)
+        if actor["username"] != "owner":
             raise DomainError("OWNER_REQUIRED")
         previous = db.execute(
             "SELECT * FROM menu_imports WHERE batch_id=?", (doc["batch_id"],)
@@ -221,6 +223,9 @@ def apply_menu(path, token, raw: bytes):
                 raise DomainError("MENU_SOURCE_CHANGED")
             if doc["version"] <= old["version"]:
                 raise DomainError("MENU_STALE")
+        prepare_ingredient_policies(db)
+        imported_at = now()
+        settle_cutovers(db, imported_at)
         destination = db.execute("SELECT source_instance_id FROM store").fetchone()[0]
         receipt = {
             key: doc[key] for key in ("source_instance_id", "batch_id", "version", "content_hash")
@@ -229,25 +234,51 @@ def apply_menu(path, token, raw: bytes):
             format="peiding-menu-receipt.v1",
             status="applied",
             destination_instance_id=destination,
-            imported_at=now(),
+            imported_at=imported_at,
         )
         db.execute(
             "INSERT INTO menu_imports VALUES (?,?,?,?)",
             (doc["version"], doc["batch_id"], original, canonical(receipt).decode()),
         )
+        for product in doc["data"]["products"]:
+            starts = (
+                _timestamp(product["effective_at"])
+                .astimezone(UTC)
+                .isoformat(timespec="microseconds")
+            )
+            if starts > imported_at:
+                db.execute(
+                    "INSERT OR IGNORE INTO menu_cutovers VALUES (?,?)", (starts, actor["id"])
+                )
+        effective = catalog(db, include_hidden=True, at=imported_at)
+        sync_ingredient_policy(db, actor["id"], effective.values(), at=imported_at)
     return receipt
+
+
+def settle_cutovers(db, through):
+    """Replay each scheduled transition even if the host slept across multiple versions."""
+    for starts, actor in db.execute(
+        "SELECT * FROM menu_cutovers WHERE effective_at<=? ORDER BY effective_at", (through,)
+    ).fetchall():
+        effective = catalog(db, include_hidden=True, at=starts)
+        sync_ingredient_policy(db, actor, effective.values(), at=starts)
+        db.execute("DELETE FROM menu_cutovers WHERE effective_at=?", (starts,))
 
 
 def hidden_skus(db):
     return {row[0] for row in db.execute("SELECT sku_id FROM hidden_skus")}
 
 
-def catalog(db, *, include_hidden=False):
+def catalog(db, *, include_hidden=False, at=None):
     """Latest effective version per product, retaining the previous one until cutover."""
-    instant = datetime.now(UTC)
+    instant = _timestamp(at) if at else datetime.now(UTC)
     pending = None
     items = {}
-    for row in db.execute("SELECT document FROM menu_imports ORDER BY version DESC"):
+    for row in db.execute(
+        """SELECT document FROM menu_imports
+        WHERE (? IS NULL OR json_extract(receipt,'$.imported_at')<=?) ORDER BY version DESC""",
+        (at, at),
+    ):
         data = _read_document(row[0])[1]["data"]
         if pending is None:
             pending = {p["id"] for p in data["products"]}
@@ -270,6 +301,65 @@ def catalog(db, *, include_hidden=False):
         for sku in hidden_skus(db):
             items.pop(sku, None)
     return items
+
+
+def _price_independent(item):
+    return {
+        k: v for k, v in item.items() if k not in ("price", "price_minor", "catalog_version_id")
+    }
+
+
+def original_price_menu(db, lines, effective, *, opened, captured):
+    """Find one effective menu for the entire ticket, never a mix of arbitrary past SKUs."""
+    wanted = {line["sku_id"]: line["catalog_version_id"] for line in lines}
+    if any(not effective.get(sku, {}).get("sellable") for sku in wanted):
+        raise DomainError("MENU_CHANGED")
+    # Imports and scheduled cutovers are the only times the menu can have changed.
+    # Only the exceptional, owner-confirmed path needs to walk this shift backwards.
+    times = {opened}
+    for row in db.execute(
+        """
+        SELECT json_extract(m.receipt,'$.imported_at') AS imported,
+               json_extract(p.value,'$.effective_at') AS starts
+        FROM menu_imports m, json_each(m.document,'$.data.products') p
+        WHERE json_extract(m.receipt,'$.imported_at') < ?
+    """,
+        (captured,),
+    ):
+        starts = _timestamp(row["starts"]).astimezone(UTC).isoformat(timespec="microseconds")
+        times.update(t for t in (row["imported"], starts) if opened < t < captured)
+    # ERP assigns the version to a whole product. Repricing the small bowl
+    # also changes the large bowl's version, even if its price stays the same.
+    changed = {
+        effective[sku]["product_id"]
+        for sku, version in wanted.items()
+        if effective[sku]["catalog_version_id"] != version
+    }
+
+    def definitions(menu):
+        return {
+            sku: _price_independent(item)
+            for sku, item in menu.items()
+            if sku in wanted or item["product_id"] in changed
+        }
+
+    current = definitions(effective)
+    repriced = set()
+    for at in sorted(times, reverse=True):
+        prior = catalog(db, include_hidden=True, at=at)
+        if definitions(prior) != current:
+            break
+        # A promotion may start and end during one offline period.
+        repriced.update(
+            effective[sku]["product_id"]
+            for sku in current
+            if prior[sku]["price_minor"] != effective[sku]["price_minor"]
+        )
+        if all(prior[sku]["catalog_version_id"] == version for sku, version in wanted.items()):
+            if changed <= repriced:
+                return prior
+            break
+    raise DomainError("MENU_CHANGED")
 
 
 def change_visibility(db, actor_id, menu, sku_ids, hidden):
@@ -316,3 +406,68 @@ def historical_item(db, sku, version):
                 if item["sku_id"] == sku and item["sellable"]:
                     return item
     raise DomainError("MENU_CHANGED")
+
+
+class SaleMenus:
+    """Resolve labels from the menu available at sale, even after a TEST reset."""
+
+    def __init__(self, db):
+        self.db = db
+        self.batches = db.execute("""
+            SELECT batch_id, json_extract(receipt,'$.imported_at') AS imported, 0 AS cleared
+            FROM menu_imports
+            UNION ALL
+            SELECT batch_id, json_extract(receipt,'$.imported_at'), reset_revision
+            FROM cleared_menu_imports ORDER BY imported DESC
+        """).fetchall()
+        self.loaded = {}
+
+    def _batch(self, batch, cleared):
+        key = (batch, cleared)
+        if key not in self.loaded:
+            if cleared:
+                row = self.db.execute(
+                    "SELECT document FROM cleared_menu_imports WHERE batch_id=? AND reset_revision=?",
+                    key,
+                ).fetchone()
+            else:
+                row = self.db.execute(
+                    "SELECT document FROM menu_imports WHERE batch_id=?", (batch,)
+                ).fetchone()
+            data = _read_document(row[0])[1]["data"]
+            categories = {c["id"]: c["name"] for c in data["categories"] if c["active"]}
+            items = {
+                (v["id"], p["version_id"]): (p["category_id"], v)
+                for p in data["products"]
+                for v in p["variants"]
+            }
+            self.loaded[key] = (categories, items)
+        return self.loaded[key]
+
+    def resolve(self, item, at):
+        # Scheduled versions may still use a previous recipe with a renamed category.
+        categories = None
+        key = item["sku_id"], item["catalog_version_id"]
+        for batch, imported, cleared in self.batches:
+            if not imported or _timestamp(imported) > _timestamp(at):
+                continue
+            current, items = self._batch(batch, cleared)
+            if categories is None:
+                categories = current
+            if key in items:
+                category, recipe = items[key]
+                return categories, category, recipe
+        return {}, None, None
+
+
+def recipe_labels(variant):
+    if variant is None:
+        return None
+
+    def label(line):
+        value = line["quantity"]
+        if value is None and line.get("minimum") is not None:
+            value = f"{line['minimum']}–{line['maximum']}"
+        return line["name"] + (f" {value} {line['unit']}" if value is not None else "")
+
+    return {kind: [label(i) for i in variant[kind]] for kind in ("ingredients", "sauces")}

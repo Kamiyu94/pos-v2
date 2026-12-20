@@ -37,11 +37,14 @@ def owner(db, token):
     return actor
 
 
-def closed_shifts(db):
-    rows = db.execute("""SELECT s.id,s.business_date,s.first_seq,s.last_seq,s.retained,e.body_json,
+def closed_shifts(db, day=None):
+    rows = db.execute(
+        """SELECT s.id,s.business_date,s.first_seq,s.last_seq,s.retained,e.body_json,
         (SELECT content FROM signed_receipts WHERE batch_id=x.batch_id ORDER BY received_at DESC LIMIT 1) receipt
         FROM shifts s JOIN events e ON s.last_seq=e.event_seq
-        LEFT JOIN closing_exports x ON x.shift_id=s.id ORDER BY s.last_seq DESC""")
+        LEFT JOIN closing_exports x ON x.shift_id=s.id WHERE (? IS NULL OR s.business_date=?) ORDER BY s.last_seq DESC""",
+        (day, day),
+    )
     result = []
     for row in rows:
         closing = parse_json(row["body_json"])["payload"]

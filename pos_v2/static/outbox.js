@@ -110,11 +110,16 @@ export async function remember(s, confirmState) {
   }
   const tag =
     prior?.actor.id === actor.id && prior.expires_at === expires_at ? prior.tag : crypto.randomUUID()
-  const snapshot = { tag, actor, shift_id, menu, addons, counted, expires_at, cursor: s.cursor }
+  const snapshot = {
+    tag, actor, shift_id, menu, addons, counted, expires_at, cursor: s.cursor,
+    ingredient_policy_version: s.ingredient_policy_version, hostOffset: s.hostOffset,
+  }
   if (
     prior?.frozen ||
     prior?.tag !== tag ||
     prior.cursor !== s.cursor ||
+    prior.ingredient_policy_version !== s.ingredient_policy_version ||
+    Math.abs((prior.hostOffset || 0) - (s.hostOffset || 0)) > 100 ||
     JSON.stringify(prior.menu) !== JSON.stringify(menu)
   )
     await meta('cashier', snapshot)
@@ -180,9 +185,20 @@ export async function saveCart(s, cart, version) {
     return next
   })
 }
-export function checkAddons(options, lines) {
+export const applies = (addon, product) => product?.route === 'kitchen' &&
+  (!addon.sku_ids || addon.sku_ids.includes(product.sku_id))
+export function checkChoices(options, lines, menu) {
+  for (const line of lines) {
+    const product = menu.find((p) => p.sku_id === line.sku_id)
+    for (const [id, level] of Object.entries(line.ingredients || {})) {
+      // Older offline snapshots predate owner consent. They cannot grant free extras.
+      if (level === 'extra' && !product?.ingredients?.some((i) => i.id === id && i.extra_key && i.free_extra))
+        throw new Error('免費加量設定已變更，請移除這份餐點後重新點選')
+    }
+  }
   if (lines.some((line) => line.addons.some((x) => !options.some(
-    (a) => a.addon_id === x.addon_id && a.version_id === x.version_id,
+    (a) => a.addon_id === x.addon_id && a.version_id === x.version_id &&
+      applies(a, menu.find((p) => p.sku_id === line.sku_id)),
   ))))
     throw new Error('加料已變更，請移除這份餐點後重新點選')
 }
@@ -192,7 +208,23 @@ export async function enqueue(s, body, cart, version) {
     const active = await verifyDraft(s, version)
     if (cart.some((i) => !active.menu.some((m) => m.sku_id === i.line.sku_id)))
       throw new Error('草稿含已移除的餐點，請先移除該項或恢復販售。')
-    checkAddons(active.addons, body.lines)
+    checkChoices(active.addons, body.lines, active.menu)
+    if (body.lines.some((line) => Object.values(line.ingredients || {}).includes('extra'))) {
+      // A second tab can refresh IndexedDB while this tab still shows the previous policy.
+      checkChoices(s.addons, body.lines, s.menu)
+      const seen = s.ingredient_policy_version
+      if (!Number.isSafeInteger(seen) || seen <= 0 ||
+          !Number.isSafeInteger(active.ingredient_policy_version) || seen > active.ingredient_policy_version ||
+          body.lines.some(line => {
+            const match = m => m.sku_id === line.sku_id && m.catalog_version_id === line.catalog_version_id
+            const before = s.menu.find(match), after = active.menu.find(match)
+            return !before || !after || Object.entries(line.ingredients || {}).some(([id, level]) =>
+              level === 'extra' && before.ingredients.find(i => i.id === id).extra_key !==
+                after.ingredients.find(i => i.id === id).extra_key)
+          }))
+        throw new Error('請連線重新核對配料設定和餐點，原草稿已保留。')
+      body = { ...body, ingredient_policy_version: seen }
+    }
     if (!version || !cart.length || body.shift_id !== s.shift_id) throw unavailable()
     const entry = {
       body,
@@ -288,3 +320,7 @@ export async function drain(actorId, api, { seq, approval } = {}) {
     return sent
   }, 'sender')
 }
+
+// Device preferences live outside payment commands and session snapshots.
+export const readSounds = () => read('meta', 'sounds')
+export const saveSounds = (choices) => meta('sounds', choices)

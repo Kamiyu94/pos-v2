@@ -10,6 +10,7 @@ import {
   difference,
   bankDifference,
   bankSummary,
+  bankLines,
   empty,
   login,
   register,
@@ -21,6 +22,7 @@ import {
   remakeForm,
   active,
   password,
+  passwordField,
   reason,
   suffix,
   counts,
@@ -51,9 +53,16 @@ let submit,
   version = null,
   offline = false,
   queued = null,
-  reportRows = [],
+  reportData = null,
   syncing = false
 const messages = {
+  PASSWORD_INVALID: '請輸入 8 至 256 字的新密碼',
+  PASSWORD_UNCHANGED: '請使用與原密碼不同的新密碼',
+  PASSWORDS_MUST_DIFFER: '店主與廚房密碼不能相同',
+  INGREDIENT_INVALID: '配料已變更，請重新點選',
+  INGREDIENT_PAID: '此配料未開放免費加量，請核對菜單設定與付費加料',
+  ADDON_INVALID: '加料不適用或已變更，請重新點選',
+  FALLBACK_REASON_REQUIRED: '請填寫代完成原因',
   ERP_KEY_NOT_CONFIGURED: '尚未設定 ERP 驗章公鑰',
   EXPORT_NOT_FOUND: '找不到對應的 ERP 匯出批次',
   LOGIN_FAILED: '密碼不正確，請重新輸入',
@@ -90,6 +99,7 @@ const messages = {
   COUNT_LOCKED: '已盤點，不能再變更本班交易',
   SYNC_UNKNOWN: '無法確認同步狀態，請重新連線',
   SYNC_PENDING: '還有待確認的紀錄，請先核對',
+  SHIFT_NOT_FOUND: '查無該日班次，請重新選擇',
   SHIFT_NOT_OPEN: '班次已變更，請重新查看',
   HANDOVER_REQUIRED: '還有未出餐訂單，請到出餐進度處理',
   INVALID_INPUT: '輸入內容不完整或格式錯誤',
@@ -104,26 +114,156 @@ function notice(text) {
   clearTimeout(timer)
   timer = setTimeout(() => (el.hidden = true), 5500)
 }
+const presets = {
+  bell: ['雙音鈴', 660, 880],
+  chime: ['清脆三音', 784, 988, 1175],
+  soft: ['柔和提示', 523, 659],
+  till: ['收銀叮咚', 1175, 880],
+}
+const soundTypes = { notice: '通知音效', payment: '收銀音效' }
+let sounds = {
+  notice: { mode: 'bell', volume: 60 },
+  payment: { mode: 'till', volume: 60 },
+}
+const loadedSounds = queue.readSounds().then((saved) => {
+  if (saved) sounds = saved
+}).catch(() => { /* Keep built-in sounds if local storage is unavailable. */ })
 function unlock() {
   if (!window.AudioContext) return
-  audio ??= new AudioContext()
-  audio.resume().catch(() => {})
+  try {
+    audio ??= new AudioContext()
+    if (audio.state !== 'running') audio.resume().catch(() => {})
+  } catch { /* The visual notification must still be delivered. */ }
 }
-function alertOrder(text) {
-  notice(text)
-  if (audio?.state !== 'running') return
-  for (const [i, hz] of [660, 880].entries()) {
-    const tone = audio.createOscillator(),
-      gain = audio.createGain(),
-      t = audio.currentTime + i * 0.17
+function playSound(choice) {
+  if (!choice.volume || audio?.state !== 'running') return
+  const volume = choice.volume / 100
+  const out = audio.createGain()
+  out.gain.value = volume
+  out.connect(audio.destination)
+  if (choice.mode === 'custom' && choice.samples?.length) {
+    const source = audio.createBufferSource()
+    source.buffer = audio.createBuffer(1, choice.samples.length, 24000)
+    source.buffer.copyToChannel(choice.samples, 0)
+    source.connect(out)
+    source.start()
+    return
+  }
+  const [, ...notes] = presets[choice.mode] || presets.bell
+  for (const [i, hz] of notes.entries()) {
+    const tone = audio.createOscillator()
+    const gain = audio.createGain()
+    const t = audio.currentTime + i * 0.17
     tone.frequency.value = hz
-    gain.gain.setValueAtTime(0.12, t)
+    gain.gain.setValueAtTime(0.20, t)
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.32)
     tone.connect(gain)
-    gain.connect(audio.destination)
+    gain.connect(out)
     tone.start(t)
     tone.stop(t + 0.34)
   }
+}
+function chime(kind) {
+  try { playSound(sounds[kind]) } catch { /* Never interrupt payment or synchronization. */ }
+}
+function alertOrder(text) {
+  notice(text)
+  chime('notice')
+}
+async function readClip(file) {
+  if (!file.size || file.size > 2 * 1024 * 1024) throw new Error('請選擇 2 MB 以內的短音檔')
+  // Store only the short audio samples, never the filename, original file or metadata.
+  let decoded
+  try {
+    const context = new OfflineAudioContext(1, 1, 24000)
+    decoded = await context.decodeAudioData(await file.arrayBuffer())
+  } catch {
+    throw new Error('無法讀取音檔，請改用 MP3 或 WAV')
+  }
+  if (decoded.duration > 5) throw new Error('請選擇 5 秒以內的音檔')
+  const samples = new Float32Array(decoded.length)
+  for (let i = 0; i < decoded.numberOfChannels; i++) {
+    const channel = decoded.getChannelData(i)
+    for (let j = 0; j < samples.length; j++) samples[j] += channel[j] / decoded.numberOfChannels
+  }
+  return samples
+}
+async function settings() {
+  await loadedSounds
+  const choices = structuredClone(sounds)
+  const kinds = owner ? ['notice', 'payment'] : ['notice']
+  const editor = (kind) => {
+    const choice = choices[kind]
+    return `<fieldset class="sound-box" data-sound="${kind}">
+      <legend>${soundTypes[kind]}</legend>
+      <div class="sound-row"><select aria-label="${soundTypes[kind]}種類">
+        ${Object.entries(presets).map(([value, [title]]) =>
+          `<option value="${value}" ${choice.mode === value ? 'selected' : ''}>${title}</option>`).join('')}
+        <option value="custom" ${choice.mode === 'custom' ? 'selected' : ''}>自訂音檔</option></select>
+        <button type="button" class="preview">試聽</button></div>
+      <label class="clip" hidden><span>${choice.samples ? '已儲存音檔，可選新檔替換' : '選擇音檔'} · 最長 5 秒，最多 2 MB</span>
+        <input type="file" accept="audio/*"></label>
+      <label class="sound-row">音量<input type="range" min="0" max="100" value="${choice.volume}">
+        <output>${choice.volume}%</output></label>
+      <small>${kind === 'payment' ? '主機確認收到收款紀錄時播放，離線暫存時不播放。' : '音量為 0 時仍顯示畫面通知。'}</small>
+    </fieldset>`
+  }
+  const getChoice = async (kind) => {
+    const box = form.querySelector('[data-sound="' + kind + '"]')
+    const mode = box.querySelector('select').value
+    const volume = box.querySelector('input[type=range]').valueAsNumber
+    if (mode !== 'custom') return { mode, volume }
+    const file = box.querySelector('input[type=file]').files[0]
+    const samples = file ? await readClip(file) : choices[kind].samples
+    if (!samples) throw new Error('請選擇' + soundTypes[kind] + '的音檔')
+    return { mode, volume, samples }
+  }
+  ask('本機設定',
+    (owner ? btn('change-password', '更改密碼', '', '', offline) : '') +
+    '<p class="muted">音效只儲存在這台裝置。切換至內建音效並儲存，會移除該自訂音檔。</p>' +
+    kinds.map(editor).join(''), '儲存音效', async () => {
+      for (const kind of kinds) choices[kind] = await getChoice(kind)
+      try {
+        await queue.saveSounds(choices)
+      } catch { throw new Error('無法儲存音效，請確認此裝置有足夠空間。') }
+      sounds = choices
+      notice('本機音效已儲存')
+    })
+  for (const kind of kinds) {
+    const box = $('[data-sound="' + kind + '"]')
+    const select = box.querySelector('select')
+    select.onchange = () => { box.querySelector('.clip').hidden = select.value !== 'custom' }
+    select.onchange()
+    box.querySelector('input[type=range]').oninput = (e) => {
+      box.querySelector('output').textContent = e.target.value + '%'
+    }
+    box.querySelector('.preview').onclick = () => {
+      unlock()
+      run(async () => {
+        $('#form > .error').textContent = ''
+        if (!audio) throw new Error('此瀏覽器不支援試聽')
+        await audio.resume()
+        const choice = await getChoice(kind)
+        if (!choice.volume) return notice('目前音量為 0')
+        playSound(choice)
+      })
+    }
+  }
+}
+function changePassword() {
+  ask('更改密碼',
+    '<label>更改哪個帳號<select name="username"><option value="owner">店主（收銀）</option><option value="worker">廚房</option></select></label>' +
+    '<p>請輸入目前的店主密碼。新密碼至少 8 個字，兩個帳號的密碼不能相同。更改後，該帳號需重新登入。</p>' +
+    password + passwordField('new-secret', '新密碼', 'new_password') +
+    passwordField('repeat-secret', '再次輸入新密碼', 'repeat'), '確認更改', async (f) => {
+      const username = f.get('username')
+      const secret = f.get('new_password')
+      if (secret !== f.get('repeat')) throw new Error('兩次輸入的新密碼不同')
+      if ([...secret].length < 8 || !secret.trim()) throw new Error(messages.PASSWORD_INVALID)
+      await api('accounts/' + username + '/password', { owner_password: f.get('password'), new_password: secret })
+      if (username === 'owner') signedOut()
+      notice(username === 'owner' ? '店主密碼已變更，請重新登入' : '廚房密碼已變更，請在廚房平板重新登入')
+    })
 }
 async function api(path, body) {
   const r = await fetch('/api/' + path, {
@@ -136,10 +276,20 @@ async function api(path, body) {
   if (!r.ok) {
     if (data.error === 'LOGIN_REQUIRED') signedOut()
     const e = new Error(messages[data.error] || '未完成，請重新核對（' + (data.error || r.status) + '）')
+    if (path === 'payments/review' && data.error === 'MENU_CHANGED')
+      e.message = body.confirm_original_price || !body.original.lines.some(line =>
+        Object.values(line.ingredients || {}).includes('extra'))
+        ? '無法核對原單版本、配方或金額。請保留待查單並下載原單，請勿重收。'
+        : '原單與收款時的菜單不同。若僅調價，請核對原價並勾選確認。請勿重收。'
     e.status = r.status
     e.code = data.error
     e.rejected = r.status >= 400 && r.status < 500
     throw e
+  }
+  if (path === 'state') {
+    // Anchor offline timestamps to the host clock even when the tablet clock is skewed.
+    const stamp = Date.parse(r.headers.get('X-POS-Time'))
+    if (Number.isFinite(stamp)) data.hostOffset = stamp - Date.now()
   }
   return data
 }
@@ -151,10 +301,9 @@ function showPassword(toggle, visible) {
 }
 function submission(f) {
   const data = new FormData(f)
-  const toggle = f.querySelector('.password-toggle')
-  if (toggle) {
+  for (const toggle of f.querySelectorAll('.password-toggle')) {
     showPassword(toggle, false)
-    f.elements.password.value = ''
+    document.getElementById(toggle.getAttribute('aria-controls')).value = ''
   }
   return data
 }
@@ -171,7 +320,7 @@ function signedOut() {
   owner = false
   version = null
   queued = null
-  reportRows = []
+  reportData = null
   $('#sync').hidden = true
   live = false
   modal.close()
@@ -210,7 +359,7 @@ function listen() {
 function tools() {
   if (!state) return
   $('#tools').innerHTML =
-    `<span class="${live ? 'live' : 'warn'}">${offline ? '離線' : live ? '● 即時連線' : '正在重連'}</span>${btn('sound', audio?.state === 'running' ? '試音' : '開啟音效')}${btn('logout', '登出')}`
+    `<span class="${live ? 'live' : 'warn'}">${offline ? '離線' : live ? '● 即時連線' : '正在重連'}</span>${btn('sound', audio?.state === 'running' ? '試音' : '開啟音效')}${btn('settings', '設定')}${btn('logout', '登出')}`
 }
 function render() {
   if (!state) return
@@ -242,12 +391,11 @@ function render() {
       : `<b>${offline ? '離線 · 僅收現金，請口頭通知廚房　' : ''}${hold ? hold + ' 筆待人工處理　' : ''}未同步 ${queued.length} 筆</b>${btn('tab', '同步清單', '', 'sync')}`
     : '離線 · 暫停更新，請與收銀台確認餐點'
   if (queued?.length === 0 && !cart.length && !modal.open) $('#update small').textContent = ''
+  const opened = new Set([...main.querySelectorAll('details[data-fold][open]')].map(d => d.dataset.fold))
   if (owner && tab === 'sync') main.innerHTML = queueList(queued)
-  else if (owner && tab === 'report') {
-    const opened = new Set([...main.querySelectorAll('.shift-report[open]')].map((d) => d.dataset.shift))
-    main.innerHTML = reports(reportRows)
-    for (const d of main.querySelectorAll('.shift-report')) d.open = opened.has(d.dataset.shift)
-  } else if (tab === 'menu' && owner && menuMode && s.menu_token)
+  else if (owner && tab === 'report' && reportData)
+    main.innerHTML = reports(reportData, state, offline)
+  else if (tab === 'menu' && owner && menuMode && s.menu_token)
     main.innerHTML = manageMenu(s, menuMode === 'removed', selectedSkus, expandedCategories)
   else if (tab === 'menu') main.innerHTML = config(s, owner, expandedCategories)
   else if (tab === 'board' && history) {
@@ -264,6 +412,7 @@ function render() {
   else if (tab === 'close' || (s.counted && tab === 'sale')) main.innerHTML = closing()
   else if (tab === 'sale') main.innerHTML = register(s, cart, expandedCategories)
   else main.innerHTML = board(s, owner)
+  for (const d of main.querySelectorAll('details[data-fold]')) d.open = opened.has(d.dataset.fold)
 }
 async function local() {
   const current = state
@@ -280,6 +429,19 @@ async function local() {
   } catch {
     queued = null
   }
+}
+function cashierAlert(order, prior, lastSeq) {
+  if (['handed', 'cancelled'].includes(order.status) || order.refund_pending) return ''
+  const pendingDrink = (i) => !i.cancelled && i.route === 'cashier_drink' && i.status !== 'completed'
+  const drinks = order.lines.filter(pendingDrink).length
+  if (order.kitchen_ready_seq > lastSeq)
+    return `#${order.number} 製作區已完成，` + (drinks ? `尚有 ${drinks} 份飲品待完成` : '可出餐')
+  if (!prior || drinks) return ''
+  // A cancellation alone must not be announced as a finished drink.
+  const before = new Set(prior.lines.filter(pendingDrink).map((i) => i.id))
+  if (order.lines.some((i) => before.has(i.id) && !i.cancelled && i.status === 'completed'))
+    return `#${order.number} 飲品已完成，` + (order.status === 'ready' ? '可出餐' : '等待製作區')
+  return ''
 }
 async function take(next, disconnected = false) {
   const oldOffline = offline,
@@ -320,14 +482,22 @@ async function take(next, disconnected = false) {
     const lastSeq = Number((prior.lastSyncedCursor || prior.cursor).split('-')[0])
     for (const o of next.orders) {
       const old = prior.orders.find((x) => x.id === o.id)
-      if (!owner && !old && active(o)) alerts.push('#' + o.number + ' 新單')
-      else if (owner && o.kitchen_ready_seq > lastSeq)
-        alerts.push('#' + o.number + ' 餐點已完成')
-      else if (!owner && o.remake_reason && !old?.remake_reason) alerts.push('#' + o.number + ' 補做')
-      else if (!owner && o.lines.some((i, n) => i.cancelled && !old?.lines[n]?.cancelled))
+      if (owner) {
+        const alert = cashierAlert(o, old, lastSeq)
+        if (alert) alerts.push(alert)
+      } else if (!old && active(o)) alerts.push('#' + o.number + ' 新單')
+      else if (o.remake_reason && !old?.remake_reason) alerts.push('#' + o.number + ' 補做')
+      else if (o.lines.some((i, n) => i.cancelled && !old?.lines[n]?.cancelled))
         alerts.push('#' + o.number + ' 有餐點取消')
     }
     if (alerts.length) alertOrder(alerts.join('、'))
+  }
+  const previous = reportData
+  const refreshReport = owner && tab === 'report' && previous && !offline &&
+    (previous.cursor !== next.cursor || oldOffline)
+  if (refreshReport) {
+    const data = await fetchReport(previous.business_date, previous.shift_id)
+    if (reportData === previous) reportData = data
   }
   const view = history
   const reload = view && !offline && (view.data.cursor !== next.cursor ||
@@ -340,7 +510,7 @@ async function take(next, disconnected = false) {
     }
   }
   if (
-    reload ||
+    reload || refreshReport ||
     prior?.today !== next.today ||
     oldOffline !== offline ||
     prior?.menu_token !== next.menu_token ||
@@ -431,6 +601,7 @@ async function run(fn) {
 }
 form.onsubmit = (e) => {
   e.preventDefault()
+  unlock()
   const action = submit
   run(async () => {
     await action(submission(form))
@@ -458,6 +629,7 @@ async function flush(options) {
   syncing = true
   try {
     const sent = await queue.drain(state.actor.id, api, options)
+    if (sent.length) chime('payment')
     await local()
     render()
     if (sent.length) await refresh()
@@ -470,7 +642,7 @@ function payment() {
   if (!queued || !cart.length) throw queue.unavailable()
   if (cart.some((i) => !state.menu.some((m) => m.sku_id === i.line.sku_id)))
     throw new Error('草稿含已移除的餐點，請先移除該項或恢復販售。')
-  queue.checkAddons(state.addons, cart.map((i) => i.line))
+  queue.checkChoices(state.addons, cart.map((i) => i.line), state.menu)
   if (cart.length > 200 || cart.some((i) => i.line.addons.length > 20) || total(cart) > 100000000000)
     throw new Error('本單超過單筆上限，請拆單收款。')
   const items = cart,
@@ -486,7 +658,7 @@ function payment() {
       const method = f.get('method')
       const body = {
         ...ref,
-        captured_at: new Date().toISOString(),
+        captured_at: new Date(Date.now() + (state.hostOffset || 0)).toISOString(),
         method,
         ...(method === 'cash'
           ? { tendered_minor: Number(f.get('cash')) * 100 }
@@ -532,21 +704,19 @@ function edit(index) {
   const serial = version,
     items = structuredClone(cart),
     item = items[index],
-    p = item.product,
-    line = item.line
-  const sauces = p.sauces
-    .map(
-      (s) =>
-        `<label>${esc(s.name)}<select name="${s.id}">${Object.entries(sauceLabels)
-          .map(
-            ([key, label]) =>
-              `<option value="${key}" ${line.sauces[s.id] === key ? 'selected' : ''}>${label}</option>`,
-          )
-          .join('')}</select></label>`,
-    )
-    .join('')
-  const options = state.addons
-  queue.checkAddons(options, [line])
+    line = item.line,
+    p = state.menu.find((m) => m.sku_id === line.sku_id && m.catalog_version_id === line.catalog_version_id)
+  if (!p) throw new Error('菜單已變更，請移除這份餐點後重新點選')
+  const modifier = (name, label, current, allowExtra) =>
+    `<label>${esc(label)}<select name="${name}">${Object.entries(sauceLabels)
+      .filter(([key]) => key !== 'extra' || allowExtra)
+      .map(([key, text]) => `<option value="${key}" ${current === key ? 'selected' : ''}>${text}</option>`)
+      .join('')}</select></label>`
+  const ingredients = (p.ingredients || []).map((i) =>
+    modifier('ingredient-' + i.id, i.name, line.ingredients?.[i.id], i.extra_key && i.free_extra)).join('')
+  const sauces = p.sauces.map((s) => modifier(s.id, s.name, line.sauces[s.id], true)).join('')
+  const options = state.addons.filter((a) => queue.applies(a, p))
+  queue.checkChoices(options, [line], [p])
   const add = options
     .map(
       (a) => {
@@ -559,7 +729,9 @@ function edit(index) {
     .join('')
   ask(
     item.title,
-    sauces + add + `<label>備註<input name="note" maxlength="200" value="${esc(line.note)}"></label>`,
+    (ingredients && '<b>基本配料</b>' + ingredients) +
+    (sauces && '<b>基本醬料</b>' + sauces) +
+    (add && '<b>付費加料</b>' + add) + `<label>備註<input name="note" maxlength="200" value="${esc(line.note)}"></label>`,
     '儲存',
     async (f) => {
       item.pricedAddons = []
@@ -567,6 +739,14 @@ function edit(index) {
       line.addons = []
       item.due = p.price_minor
       const notes = []
+      delete line.ingredients
+      for (const i of p.ingredients || []) {
+        const level = f.get('ingredient-' + i.id)
+        if (level === 'normal') continue
+        line.ingredients ??= {}
+        line.ingredients[i.id] = level
+        notes.push(i.name + sauceLabels[level])
+      }
       for (const s of p.sauces) {
         const level = f.get(s.id)
         line.sauces[s.id] = level
@@ -592,6 +772,12 @@ function edit(index) {
   }
 }
 
+function transferDetails() {
+  return bankLines(state.orders.filter(o => o.method === 'bank').map(o => ({
+    number:o.number, suffix:o.bank_suffix, amount:o.received_minor, refund:o.refunded_minor,
+    pending:o.reserved_minor, checked:!o.needs_check,
+  })))
+}
 function closing() {
   const b = state.balance,
     waiting = state.orders.filter(active)
@@ -613,13 +799,13 @@ function closing() {
               `<p>#${esc(o.number)} · ${o.refund_pending ? '待退現' : o.needs_check ? '轉帳待核對' : '待完成或出餐'}</p>`,
           )
           .join('') +
-        btn('tab', cart.length ? '返回點餐' : '查看出餐進度', 'primary', cart.length ? 'sale' : 'board'),
+        transferDetails() + btn('tab', cart.length ? '返回點餐' : '查看出餐進度', 'primary', cart.length ? 'sale' : 'board'),
     )
   const bank = state.bank_reconciliation
   if (!b)
     return panel(
       `<p>銀行轉帳 ${bank.transfer_count} 筆　應入帳總額 ${money(bank.expected_minor)}</p>
-      <p>請先清點抽屜內現金，送出後才會顯示帳面現金，再核對銀行入帳。</p>` +
+      ${transferDetails()}<p>請先清點抽屜內現金，送出後才會顯示帳面現金，再核對銀行入帳。</p>` +
         btn('count', '開始盤點', 'primary'),
     )
   const delta = b.difference_minor
@@ -634,7 +820,7 @@ function closing() {
       <h2 class="${delta ? 'error' : ''}">${difference(delta)}</h2>${recount}
       ${cashPending ? btn('approve', '查核並核准差額', 'accent') : b.approved ? '<b>現金差額已核准</b>' : ''}
     </div>
-    <div class="panel stack"><h2>銀行入帳核對</h2>${bankSummary(bank)}
+    <div class="panel stack"><h2>銀行入帳核對</h2>${bankSummary(bank)}${transferDetails()}
       ${btn('bank-total', bankPending ? '輸入銀行實際入帳金額' : '重新核對銀行入帳', bankPending ? 'primary' : '')}
     </div>
     <p>現金和銀行分開核對，差額不能互抵。</p>
@@ -646,7 +832,7 @@ function bankDialog() {
   const ref = { ...command(), previous_id: bank.check_id }
   ask('本班銀行入帳核對',
     `<p>銀行轉帳 ${bank.transfer_count} 筆　應入帳總額 ${money(bank.expected_minor)}</p>
-    <label>銀行實際入帳金額（元）<input required type="number" name="actual" min="0" max="1000000000" inputmode="numeric"></label>
+    ${transferDetails()}<label>銀行實際入帳金額（元）<input required type="number" name="actual" min="0" max="1000000000" inputmode="numeric"></label>
     <strong id="bank-result" aria-live="polite"></strong>
     <div id="bank-reason">${reason}</div><div id="bank-approval">${password}</div>
     ${bank.check_id ? '<p>重新核對會保留原紀錄，請輸入店主密碼。</p>' : ''}`,
@@ -683,7 +869,7 @@ function countDialog(action) {
   ask(
     heading,
     '<p>' +
-      (closing ? '請輸入各面額數量作為保留零用金，其餘取出。' : '請輸入各面額數量，未填視為 0。') +
+      (closing ? '請輸入各面額留存數量，其餘取出。' : '請輸入各面額數量，未填視為 0。') +
       '</p>' +
       counts(closing ? b.count.denominations : null) +
       (closing && exception ? password : ''),
@@ -706,9 +892,16 @@ function countDialog(action) {
       0,
     )
     if (closing) {
+      let pieces = 0
       for (const cell of form.querySelectorAll('[data-withdraw]')) {
         const input = form.elements.namedItem(cell.dataset.withdraw)
-        cell.textContent = input.validity.valid ? Number(input.max) - Number(input.value) : '請核對'
+        const take = Number(input.max) - Number(input.value)
+        pieces += take
+        cell.textContent = input.validity.valid ? take : '請核對'
+        const amount = cell.parentElement.querySelector('[data-subtotal]')
+        amount.textContent = input.validity.valid ? '小計 ' + money(Number(cell.dataset.withdraw) * 100 * take)
+          : money(Number(cell.dataset.withdraw) * 100) + ' 留存數量有誤'
+        amount.classList.toggle('error', !input.validity.valid)
       }
       const invalid = !!form.querySelector('.denoms :invalid')
       $('#subtotal').classList.toggle('error', invalid)
@@ -716,10 +909,9 @@ function countDialog(action) {
         $('#subtotal').textContent = '請核對保留數量，不可超過實盤數量'
         return
       }
-    }
-    $('#subtotal').textContent = closing
-      ? '保留零用金 ' + money(value) + ' · 總應取出金額 ' + money(b.count.total_minor - value)
-      : '合計 ' + money(value)
+      $('#subtotal').textContent = '保留零用金 ' + money(value) + ' · 取出 ' + pieces +
+        ' 張／枚 · 總應取出金額 ' + money(b.count.total_minor - value)
+    } else $('#subtotal').textContent = '合計 ' + money(value)
   }
   $('.denoms').oninput = sum
   sum()
@@ -783,6 +975,33 @@ function download(blob, name) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 15000)
 }
+function ingredientPolicy() {
+  const menu_token = state.menu_token
+  const choices = new Map()
+  for (const p of [...state.menu, ...state.removed_menu]) {
+    for (const i of p.ingredients || []) {
+      if (!choices.has(i.extra_key)) choices.set(i.extra_key, { ...i, products: [] })
+      choices.get(i.extra_key).products.push(p.name + ' · ' + p.size)
+    }
+  }
+  if (!choices.size) return notice('目前沒有可設定的餐點配料')
+  const rows = [...choices.values()].map((i) =>
+    `<label class="check"><input type="checkbox" name="allowed" value="${esc(i.extra_key)}" ${i.free_extra ? 'checked' : ''}>
+      <span><b>${esc(i.name)}（${esc(i.unit)}）</b><br><small>${esc(i.products.join('、'))}</small></span></label>`,
+  ).join('')
+  ask(
+    '免費加量設定',
+    `<p>只勾選可免費加量的配料。未勾選的配料仍可選正常、不加、少量。需收費的主料請用「付費加料」。</p>
+     <div class="menu-review">${rows}</div>
+     <p>設定適用於使用同一配料的所有餐點。新增或更名後預設不開放。</p>` + password,
+    '儲存設定',
+    async (f) => {
+      const allowed = f.getAll('allowed')
+      await write('menu/ingredient-policy', { menu_token, allowed, password: f.get('password') })
+      notice(`已開放 ${allowed.length} 種配料免費加量`)
+    },
+  )
+}
 function confirmMenuSelection() {
   const hidden = menuMode === 'selling'
   const items = (hidden ? state.menu : state.removed_menu).filter((m) => selectedSkus.has(m.sku_id))
@@ -806,7 +1025,7 @@ function clearMenu() {
   const snapshot = state
   ask(
     '清除測試菜單？',
-    `<p>將清除第 ${snapshot.menu_version} 版全部 ${snapshot.menu.length + snapshot.removed_menu.length} 個規格，並重設售完與移除標記。舊菜單、回執、訂單、帳務及付費加料會保留。</p>
+    `<p>將清除第 ${snapshot.menu_version} 版全部 ${snapshot.menu.length + snapshot.removed_menu.length} 個規格，並重設售完、移除標記與免費加量設定。舊菜單、回執、訂單、帳務及付費加料會保留。</p>
      <p>請先備妥新菜單 JSON。清除後需重新匯入才能點餐。</p>` + password,
     '確認清除',
     async (f) => {
@@ -857,25 +1076,45 @@ async function openRecords(day = '') {
   history = { data, day, shift: '', query: '', kind: 'all' }
   render()
 }
+async function fetchReport(day, shift = '') {
+  const params = new URLSearchParams({ business_date: day })
+  if (shift) params.set('shift_id', shift)
+  const data = await api('reports/daily?' + params)
+  if (!owner || data.actor_id !== state?.actor.id) throw new Error('帳號已切換，請重新查詢')
+  return data
+}
+async function showReport(day, shift) {
+  reportData = await fetchReport(day, shift)
+  render()
+}
 async function click(action, id) {
   const [key, line] = id.split(':')
   const o = state.orders.find((x) => x.id === key)
   if (action === 'sound') {
-    alertOrder('提示音已開啟')
+    if (!audio) throw new Error('此裝置無法播放音效')
+    await audio.resume()
+    alertOrder(sounds.notice.volume ? '提示音已開啟' : '通知音量為 0，請到設定調整')
     tools()
     return
   }
+  if (action === 'settings') return settings()
+  if (action === 'change-password' && owner && !offline) return changePassword()
   if (action === 'logout') {
     if (offline) throw new Error('請連線後登出')
     await api('logout', {})
     signedOut()
     return
   }
+  if (action === 'report-date' && owner) {
+    const today = new Date(state.today + 'T00:00:00Z')
+    const yesterday = new Date(today.getTime() - 86400000).toISOString().slice(0,10)
+    return showReport(id === 'active' ? state.shift_day : id === 'today' ? state.today : yesterday)
+  }
   if (action === 'tab') {
     menuMode = null
     selectedSkus.clear()
     $('#notice').hidden = true
-    if (id === 'report') reportRows = await api('reports')
+    reportData = id === 'report' ? await fetchReport(state.shift_day || state.today) : null
     expandedCategories.clear()
     tab = id
     history = false
@@ -901,11 +1140,20 @@ async function click(action, id) {
   if (action === 'retry') return flush({ seq: Number(id) })
   if (action === 'review') {
     const row = queued.find((r) => r.seq === Number(id))
+    const hasExtra = row.body.lines.some((line) => Object.values(line.ingredients || {}).includes('extra'))
     return ask(
       '核對原單 · ' + money(row.body.expected_minor),
-      '<p>已核對現金或轉帳及實際供餐？核准後以原單、原價補登，請勿再收款。</p>' + reason + password,
+      '<p>已核對現金或轉帳及實際供餐？核准後以原單、原價補登，請勿再收款。</p>' +
+        (hasExtra || row.error === 'INGREDIENT_PAID'
+          ? '<p>主機會核對收款當時的配料授權。若無法核對，請保留待查單並下載原單交由維護人員確認。</p>' : '') +
+        (hasExtra
+          ? `<label class="check"><input type="checkbox" name="confirm_original_price">若收款前僅有調價，確認按原單 ${money(row.body.expected_minor)} 補登</label>` : '') +
+        reason + password,
       '核准補登',
-      (f) => flush({ seq: row.seq, approval: Object.fromEntries(f) }),
+      (f) => flush({ seq: row.seq, approval: {
+        reason: f.get('reason'), password: f.get('password'),
+        confirm_original_price: f.has('confirm_original_price'),
+      } }),
     )
   }
   if (action === 'export') {
@@ -928,12 +1176,13 @@ async function click(action, id) {
           const doc = await r.json()
           throw new Error(messages[doc.error] || '驗章失敗，請確認來源與批次')
         }
-        reportRows = await api('reports')
+        reportData = await fetchReport(reportData.business_date, reportData.shift_id)
         render()
         notice('已驗證簽章與匯出批次')
       },
     )
   if (action === 'import') return importMenu()
+  if (action === 'ingredient-policy') return ingredientPolicy()
   if (action === 'manage-menu') {
     expandedCategories.clear()
     menuMode = id === 'removed' ? 'removed' : 'selling'
@@ -953,7 +1202,8 @@ async function click(action, id) {
   if (['addon', 'edit-addon', 'toggle-addon'].includes(action)) {
     const item = [...state.addons, ...(state.inactive_addons || [])].find((a) => a.addon_id === id)
     if (action !== 'addon' && !item) throw new Error(messages.MENU_CHANGED)
-    const save = (name, price, active) => write('addons', {
+    const save = (name, price, active, sku_ids = item?.sku_ids || null) => write('addons', {
+      sku_ids,
       addon_id: item?.addon_id || uuid(), version_id: uuid(), name, unit_price_minor: price, active,
     })
     if (action === 'toggle-addon') {
@@ -961,10 +1211,31 @@ async function click(action, id) {
       return ask(verb + ' ' + item.name, '既有訂單會保留原有加料及售價。', '確認' + verb,
         () => save(item.name, item.unit_price_minor, !item.active))
     }
-    return ask(item ? '編輯加料' : '新增加料',
-      `<label>名稱<input required name="name" maxlength="80" value="${esc(item?.name)}"></label>
-      <label>售價（元）<input type="number" min="1" name="price" required value="${item ? item.unit_price_minor / 100 : ''}"></label>`,
-      '儲存', (f) => save(f.get('name').trim().normalize('NFC'), Number(f.get('price')) * 100, item ? !!item.active : true))
+    const foods = [...state.menu, ...(state.removed_menu || [])].filter((m) => m.route === 'kitchen')
+    const common = new Map([['加大腸', 25], ['加蚵仔', 30], ['加純羹湯', 30]])
+    const presets = item ? '' : `<label>常用加料<select name="preset"><option value="">自行輸入</option>
+      ${Array.from(common, ([name, price]) => `<option value="${name}">${name} · ${money(price * 100)}</option>`).join('')}</select></label>`
+    ask(item ? '編輯加料' : '新增加料',
+      presets + `<label>名稱<input required name="name" maxlength="80" value="${esc(item?.name)}"></label>
+      <label>售價（元）<input type="number" min="1" name="price" required value="${item ? item.unit_price_minor / 100 : ''}"></label>
+      <label>適用範圍<select name="scope"><option value="all">全部餐點（不含飲品）</option>
+      <option value="specific" ${item?.sku_ids ? 'selected' : ''}>指定餐點規格</option></select></label>
+      <div id="addon-targets">${foods.map((m) => `<label class="check"><input type="checkbox" name="skus"
+        value="${m.sku_id}" ${item?.sku_ids?.includes(m.sku_id) ? 'checked' : ''}>${esc(m.name)} · ${esc(m.size)}</label>`).join('') || '請先匯入菜單'}</div>`,
+      '儲存', (f) => {
+        const selected = f.get('scope') === 'all' ? null : f.getAll('skus')
+        if (selected && !selected.length) throw new Error('請至少勾選一種餐點規格')
+        return save(f.get('name').trim().normalize('NFC'), Number(f.get('price')) * 100,
+          item ? !!item.active : true, selected)
+      })
+    const fields = form.elements
+    fields.scope.onchange = () => { $('#addon-targets').hidden = fields.scope.value === 'all' }
+    fields.scope.onchange()
+    if (!item) fields.preset.onchange = () => {
+      fields.namedItem('name').value = fields.preset.value
+      fields.price.value = common.get(fields.preset.value) || ''
+    }
+    return
   }
   if (action === 'stock')
     return write('availability', {
@@ -1040,8 +1311,10 @@ async function click(action, id) {
     if (action === 'handover') return write('handover', ref)
     if (action === 'kitchen_fallback')
       return ask('廚房離線代完成 · #' + o.number,
-        '僅限廚房平板斷線或沒電時使用。請確認剩餘廚房餐點都已做好。這項操作不會完成飲品。',
-        '確認代完成', () => write('progress', { ...ref, action }))
+        '僅限廚房平板斷線或沒電時使用。請確認剩餘廚房餐點都已做好。這項操作不會完成飲品。' +
+        '<label>代完成原因<input required maxlength="200" name="reason"></label>' + password,
+        '確認代完成', (f) => write('progress', { ...ref, action,
+          reason: f.get('reason').trim().normalize('NFC'), password: f.get('password') }))
     if (['finish', 'complete', 'complete_drinks', 'accept', 'start'].includes(action))
       return write('progress', { ...ref, action: line ? 'complete' : action, item_id: line })
   }
@@ -1061,6 +1334,12 @@ main.addEventListener('input', (e) => {
 })
 main.addEventListener('change', (e) => {
   const input = e.target
+  if (reportData && ['report-day','report-shift'].includes(input.id)) {
+    const value = input.value
+    const date = input.id === 'report-day'
+    input.value = date ? reportData.business_date : reportData.shift_id || ''
+    return run(() => date ? showReport(value || state.today) : showReport(reportData.business_date, value))
+  }
   if (history && input.id === 'record-day') {
     const day = input.value
     input.value = history.data.business_date
@@ -1113,9 +1392,12 @@ window.addEventListener('offline', () => {
 })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    const toggle = $('.password-toggle[aria-pressed="true"]')
-    if (toggle) showPassword(toggle, false)
-  } else refresh()
+    for (const toggle of document.querySelectorAll('.password-toggle[aria-pressed="true"]'))
+      showPassword(toggle, false)
+  } else {
+    if (audio) unlock()
+    refresh()
+  }
 })
 setInterval(() => {
   if (state || !$('#login')) refresh()

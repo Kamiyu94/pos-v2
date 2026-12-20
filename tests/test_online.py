@@ -511,7 +511,14 @@ async def test_cashier_without_kitchen_and_idempotency(shop, erp):
     pay = await post(c, "payments", **shop.pay)
     assert await post(c, "payments", **shop.pay) == pay
     await post(c, "payments", 409, **dict(shop.pay, command_id=uid()))
-    await post(c, "progress", action="kitchen_fallback", **order(shop, 2))
+    await post(
+        c,
+        "progress",
+        action="kitchen_fallback",
+        password=OWNER,
+        reason="平板沒電",
+        **order(shop, 2),
+    )
     await post(c, "handover", **order(shop, 4))
     shop.shift.count(uid(), {10000: 2, 5000: 1}, pending=0)
     shop.shift.close(uid(), {}, pending=0)
@@ -789,10 +796,22 @@ async def test_drink_separation_and_remake_after_handover(shop, erp):
     assert [r["item_ids"] for r in record["remakes"]] == [ids, ids[1:]]
     assert record["remakes"][1]["reason"] == "其他 · 杯蓋破損"
     assert [len(i["completions"]) for i in record["lines"]] == [2, 3]
+    assert record["original_handed_at"] == record["handovers"][0]
+    assert [t["round"] for t in record["lines"][1]["completions"]] == [0, 1, 2]
+    report = (await c.get("/api/reports/daily")).json()
+    assert [r["round"] for r in report["remakes"]] == [1, 2]
+    assert report["totals"]["quantity"] == 2
     assert [r["handed_at"] for r in record["remakes"]] == record["handovers"][1:]
     assert all(r["at"] <= r["completed_at"] <= r["handed_at"] for r in record["remakes"])
     await post(c, "remake", item_ids=ids, reason="漏做", **order(shop, 14))
-    await post(c, "progress", action="kitchen_fallback", **order(shop, 15))
+    await post(
+        c,
+        "progress",
+        action="kitchen_fallback",
+        password=OWNER,
+        reason="平板沒電",
+        **order(shop, 15),
+    )
     mixed = (await state(c))["orders"][0]
     assert [i["status"] for i in mixed["lines"]] == ["completed", "queued"]
     assert mixed["kitchen_ready_seq"] is None
@@ -864,7 +883,14 @@ async def test_remake_selection_replay_and_erp(shop, erp):
 async def test_remake_rejects_refunding_and_cancelled_items(shop):
     c = shop.c
     await post(c, "payments", **shop.pay)
-    await post(c, "progress", action="kitchen_fallback", **order(shop, 2))
+    await post(
+        c,
+        "progress",
+        action="kitchen_fallback",
+        password=OWNER,
+        reason="平板沒電",
+        **order(shop, 2),
+    )
     first, second = [i["id"] for i in (await state(c))["orders"][0]["lines"]]
     refund = await post(
         c,
@@ -938,7 +964,14 @@ async def test_offline_conflict_approval_preserves_original(shop, erp, code):
     assert (await post(c, "payments", 409, **modified))["error"] == "IDEMPOTENCY_CONFLICT"
     await post(c, "payments/review", 409, **dict(review, original=modified))
     assert len((await state(c))["orders"]) == 1
-    await post(c, "progress", action="kitchen_fallback", **order(shop, 2))
+    await post(
+        c,
+        "progress",
+        action="kitchen_fallback",
+        password=OWNER,
+        reason="平板沒電",
+        **order(shop, 2),
+    )
     await post(c, "handover", **order(shop, 4))
     shop.shift.count(uid(), {10000: 2, 5000: 1}, pending=0)
     shop.shift.close(uid(), {}, pending=0)
@@ -966,7 +999,14 @@ async def test_archive_owner_only_stable_batch_and_signed_receipt(shop, database
     assert (await c.get(url)).status_code == 400
     assert (await c.get("/api/reports")).json() == []
     await post(c, "payments", **shop.pay)
-    await post(c, "progress", action="kitchen_fallback", **order(shop, 2))
+    await post(
+        c,
+        "progress",
+        action="kitchen_fallback",
+        password=OWNER,
+        reason="平板沒電",
+        **order(shop, 2),
+    )
     await post(c, "handover", **order(shop, 4))
     shop.shift.count(uid(), {10000: 2, 5000: 1}, pending=0)
     shop.shift.close(uid(), {}, pending=0)
@@ -1269,3 +1309,943 @@ async def test_bank_revision_cannot_use_stale_approval(shop):
         shop.shift.close(uid(), {}, pending=0, bank_check_id=second["check_id"])["status"]
         == "normal"
     )
+
+
+async def test_fallback_requires_owner_reason_and_preserves_audit(shop, database):
+    c = shop.c
+    await post(c, "payments", **shop.pay)
+    ref = dict(order(shop, 2), action="kitchen_fallback")
+    await post(c, "progress", 403, **ref, reason="平板沒電")
+    await post(c, "progress", 403, **ref, reason="平板沒電", password="wrong")
+    await post(c, "progress", 400, **ref, reason="  ", password=OWNER)
+    assert (await state(c))["orders"][0]["revision"] == 2
+    for _ in range(2):
+        await post(c, "progress", **ref, reason="平板沒電", password=OWNER)
+    with connection(database) as db:
+        rows = db.execute(
+            "SELECT body_json FROM events WHERE event_type='item_completed'"
+        ).fetchall()
+        assert len(rows) == 2
+        for r in rows:
+            event = json.loads(r[0])
+            assert event["authorized_by_id"] == event["actor_id"]
+            assert event["correction_reason"] == "平板沒電"
+            assert OWNER not in r[0]
+
+
+async def test_ingredients_and_paid_scope_roundtrip(shop, erp):
+    c = shop.c
+    small = (await state(c))["menu"][0]
+    ing = small["ingredients"][0]
+    a = {
+        "addon_id": uid(),
+        "version_id": uid(),
+        "name": "加大腸",
+        "unit_price_minor": 2500,
+        "active": True,
+        "sku_ids": [small["sku_id"]],
+    }
+    await post(c, "addons", **a)
+    assert (await state(c))["addons"][0]["sku_ids"] == a["sku_ids"]
+    opt = {"addon_id": a["addon_id"], "version_id": a["version_id"], "count": 1}
+    line = dict(shop.pay["lines"][0], ingredients={ing["id"]: "less"}, addons=[opt])
+
+    async def one(spec, price, expected):
+        return await post(
+            c, "payments", expected, **dict(shop.pay, lines=[spec], expected_minor=price)
+        )
+
+    await one(dict(shop.pay["lines"][1], addons=[opt]), 11000, 400)
+    await one(dict(line, ingredients={uid(): "none"}), 9000, 400)
+    await one(dict(line, addons=[opt, opt]), 11500, 400)
+    await one(line, 9000, 200)
+    await one(line, 9000, 200)
+    view = (await state(shop.k))["orders"][0]["lines"][0]
+    assert view["ingredients"] == [
+        {"ingredient_id": ing["id"], "name": ing["name"], "level": "less"}
+    ]
+    await post(shop.k, "progress", action="complete", **order(shop, 2))
+    await post(c, "handover", **order(shop, 3))
+    shop.shift.count(uid(), {10000: 1, 5000: 1, 1000: 4}, pending=0)
+    shop.shift.close(uid(), {}, pending=0)
+    raw = shop.shift.export()
+    pack = erp.package.inspect_package(raw)
+    snap = pack["data"]["order_snapshots"][0]
+    assert snap["items"][0]["ingredient_changes"] == view["ingredients"]
+    from peiding.pos_usage import advanced, validate_order
+
+    assert advanced(snap, [])
+    validate_order(snap)
+
+    # Preview the actual ZIP in ERP, past schema validation and into recipe lookup.
+    import base64
+
+    actor, service = erp.admin, erp.service
+    material = service.save_master(
+        actor,
+        {
+            "kind": "item",
+            "name": "測試原料",
+            "active": True,
+            "data": {"category": "FOOD", "unit": "克", "daily_count": True},
+        },
+    )
+    service.save_version(
+        actor,
+        small["sku_id"],
+        {
+            "effective_date": snap["business_date"],
+            "data": {"price": 65, "recipe": [{"item_id": material["id"], "quantity": 10}]},
+        },
+    )
+    with service.db.read() as db:
+        master = service._master(db, small["sku_id"], "product")
+    service.save_master(actor, dict(master, active=True), small["sku_id"])
+    service.document(
+        actor,
+        {
+            "kind": "opening",
+            "source_key": "test-opening",
+            "business_date": snap["business_date"],
+            "payload": {
+                "lines": [{"item_id": material["id"], "quantity": 100, "total_cost": 1000}]
+            },
+            "post": True,
+        },
+    )
+    content = base64.b64encode(raw).decode()
+    service.import_pos_package(
+        actor,
+        {
+            "content": content,
+            "action": "register",
+            "environment": "test",
+            "confirmed": True,
+            "reason": "合成測試",
+        },
+    )
+    preview = service.import_pos_package(actor, {"content": content})
+    row = preview["rows"][0]
+    assert row["state"] == "ready", row["message"]
+    missing = row["inventory"]["missing_mappings"]
+    assert {m["kind"] for m in missing} == {"addon", "ingredient"}, row["message"]
+    for mapping in missing:
+        service.pos_usage_mapping(
+            actor,
+            {
+                **mapping,
+                "source": preview["source"],
+                "item_id": material["id"],
+                "quantity": 5 if mapping["kind"] == "addon" else 2,
+                "reason": "測試增減量",
+                "confirmed": True,
+            },
+        )
+    preview = service.import_pos_package(actor, {"content": content})
+    assert not preview["rows"][0]["inventory"]["missing_mappings"]
+    from peiding.rules import SCALE
+
+    for _ in range(2):
+        service.import_pos_package(
+            actor,
+            {
+                "content": content,
+                "action": "commit",
+                "token": preview["token"],
+                "confirmed": True,
+            },
+        )
+        item = next(r for r in service.inventory() if r["id"] == material["id"])
+        assert item["book"] == (100 - (10 - 2 + 5)) * SCALE, preview["rows"][0]["message"]
+
+
+@pytest.mark.parametrize("name", ["大腸", "蚵仔", "純羹湯", "肉羹", "花枝羹"])
+def test_main_ingredients_cannot_be_free_extras(name):
+    from pos_v2.orders import customize, ingredient_options
+
+    ingredient = uid()
+    product = {
+        "route": "kitchen",
+        "catalog_version_id": uid(),
+        "ingredients": [{"id": ingredient, "name": name}],
+    }
+    assert not ingredient_options(product)[0]["free_extra"]
+    spec = {
+        "catalog_version_id": product["catalog_version_id"],
+        "ingredients": {ingredient: "extra"},
+    }
+    with pytest.raises(DomainError, match="INGREDIENT_PAID"):
+        customize(None, uid(), {}, product, spec)
+
+
+async def test_erp_renamed_and_new_ingredients_require_consent(shop, erp):
+    """Import real unextended v1 batches, including the reviewer's rename."""
+    c, service, admin = shop.c, erp.service, erp.admin
+    iid = erp.variants[0]["ingredients"][0]["id"]
+
+    async def reimport():
+        doc = service.export_menu(admin)
+        assert doc["format"] == "peiding-menu.v1"
+        assert "allow_extra" not in doc["data"]["products"][0]["variants"][0]["ingredients"][0]
+        receipt = await post(c, "menu", **doc)
+        assert service.menu_receipt(admin, {"receipt": receipt}) == receipt
+        return (await state(c))["menu"][0]
+
+    async def rename(name):
+        refs = service.menu_reference(admin)["components"]
+        row = next(i for i in refs if i["id"] == iid)
+        service.save_menu_reference(admin, dict(row, name=name))
+        return await reimport()
+
+    async def reject(product, ingredient):
+        line = dict(
+            shop.pay["lines"][0],
+            catalog_version_id=product["catalog_version_id"],
+            ingredients={ingredient["id"]: "extra"},
+        )
+        body = dict(shop.pay, expected_minor=6500, lines=[line])
+        assert not ingredient["free_extra"]
+        assert (await post(c, "payments", 400, **body))["error"] == "INGREDIENT_PAID"
+        assert not (await state(c))["orders"]
+
+    for name in ("大腸", "滷大腸", "鮮蚵"):
+        product = await rename(name)
+        main = product["ingredients"][0]
+        assert main["id"] == iid and main["name"] == name
+        await reject(product, main)
+
+    # Even a previously approved component cannot grant consent to a new name or another ID.
+    old = await rename("蔥花")
+    request = {
+        "menu_token": (await state(c))["menu_token"],
+        "password": OWNER,
+        "allowed": [old["ingredients"][0]["extra_key"]],
+    }
+    await post(c, "menu/ingredient-policy", **request)
+    assert (await state(c))["menu"][0]["ingredients"][0]["free_extra"]
+    menu = service.menus(admin)["products"][0]
+    menu.pop("effective_at")
+    for name in ("花枝", "蝦仁", "蔥花"):
+        ref = service.save_menu_reference(admin, {"kind": "ingredient", "name": name, "unit": "克"})
+        menu["variants"][0]["ingredients"].append({"id": ref["data"]["id"], "quantity": "1"})
+    service.save_menu(admin, menu)
+    product = await reimport()
+    assert product["ingredients"][0]["free_extra"]
+    for ingredient in product["ingredients"][1:]:
+        await reject(product, ingredient)
+    renamed = await rename("滷大腸")
+    await reject(renamed, renamed["ingredients"][0])
+    await post(
+        c, "menu/ingredient-policy", 400, **dict(request, menu_token=(await state(c))["menu_token"])
+    )
+
+
+async def test_ingredient_policy_permissions_revoke_and_retry(shop, database):
+    from pos_v2.db import now
+
+    c, k = shop.c, shop.k
+    endpoint = "menu/ingredient-policy"
+    before = await state(c)
+    ingredient = before["menu"][0]["ingredients"][0]
+    key = ingredient["extra_key"]
+    request = {"allowed": [key], "menu_token": before["menu_token"], "password": OWNER}
+    async with client(shop.app) as anonymous:
+        await post(anonymous, endpoint, 401, **request)
+    await post(k, endpoint, 403, **request)
+    await post(c, endpoint, 403, **dict(request, password="wrong"))
+    for invalid in ([key, key], [key, "0" * 64]):
+        await post(c, endpoint, 400, **dict(request, allowed=invalid))
+    assert await state(c) == before
+    async with Feed(shop, k) as feed:
+        assert await feed.next() == before["cursor"]
+        await post(c, endpoint, **request)
+        updated = await state(c)
+        assert await feed.next() == updated["cursor"] != before["cursor"]
+    assert all(p["ingredients"][0]["free_extra"] for p in updated["menu"])
+    assert "ingredients" not in (await state(k))["menu"][0]
+    assert (await post(c, endpoint, 400, **dict(request, allowed=[])))[
+        "error"
+    ] == "MENU_SELECTION_STALE"
+    body = dict(
+        shop.pay,
+        lines=[dict(line, ingredients={ingredient["id"]: "extra"}) for line in shop.pay["lines"]],
+    )
+    ack = await post(c, "payments", **body)
+    assert ack["movement"]["amount_minor"] == 15000
+    await post(c, endpoint, menu_token=updated["menu_token"], allowed=[], password=OWNER)
+    assert await post(c, "payments", **body) == ack
+    pending = dict(body, order_id=uid(), command_id=uid(), captured_at=now().replace("+00:00", "Z"))
+    assert (await post(c, "payments", 400, **pending))["error"] == "INGREDIENT_PAID"
+    review = {"original": pending, "password": OWNER, "reason": "離線待核對"}
+    # This payment was captured AFTER revocation. Earlier grants must not authorize it.
+    assert (await post(c, "payments/review", 400, **review))["error"] == "INGREDIENT_PAID"
+    saved = (await state(k))["orders"]
+    assert len(saved) == 1 and saved[0]["lines"][0]["ingredients"][0]["level"] == "extra"
+    with connection(database) as db:
+        audit = db.execute("SELECT * FROM ingredient_policies ORDER BY seq").fetchall()
+        assert len(audit) == 2 and audit[0]["actor_id"] == updated["actor"]["id"]
+        assert json.loads(audit[0]["allowed"])[key]["id"] == ingredient["id"]
+        assert json.loads(audit[1]["allowed"]) == {}
+
+
+async def test_legacy_ingredient_policy_migration_restart_and_menu_clear(database, erp):
+    # Existing TEST ledger already contains an ordinary pre-policy peiding-menu.v1 document.
+    with connection(database, write=True) as db:
+        token = auth.login(db, "owner", OWNER, None)
+        db.execute("DROP TABLE ingredient_policies")
+    old = apply_menu(database, token, canonical(erp.doc))
+    async with client(create_app(database, ORIGIN)) as c:
+        await post(c, "login", username="owner", password=OWNER)
+        assert await post(c, "menu", **erp.doc) == old
+        s = await state(c)
+        ingredient = s["menu"][0]["ingredients"][0]
+        assert not ingredient["free_extra"]
+        await post(
+            c,
+            "menu/ingredient-policy",
+            password=OWNER,
+            menu_token=s["menu_token"],
+            allowed=[ingredient["extra_key"]],
+        )
+    async with client(create_app(database, ORIGIN)) as c:
+        await post(c, "login", username="owner", password=OWNER)
+        s = await state(c)
+        assert s["menu"][0]["ingredients"][0]["free_extra"]
+        await post(c, "menu/clear", password=OWNER, pending=0, cursor=s["cursor"])
+        await post(c, "menu", **erp.doc)
+        assert not (await state(c))["menu"][0]["ingredients"][0]["free_extra"]
+
+
+def test_free_extra_consent_binds_unit_and_never_trusts_menu_flags():
+    from pos_v2.orders import ingredient_options
+
+    row = {"id": uid(), "name": "蔥花", "unit": "克", "allow_extra": True, "free_extra": True}
+    product = {"route": "kitchen", "ingredients": [row]}
+    blocked = ingredient_options(product)[0]
+    assert not blocked["free_extra"]
+    grants = {blocked["extra_key"]}
+    assert ingredient_options(product, grants)[0]["free_extra"]
+    row["unit"] = "份"
+    assert not ingredient_options(product, grants)[0]["free_extra"]
+
+
+async def _rename_ingredient(c, erp, iid, name):
+    ref = next(i for i in erp.service.menu_reference(erp.admin)["components"] if i["id"] == iid)
+    erp.service.save_menu_reference(erp.admin, dict(ref, name=name))
+    doc = erp.service.export_menu(erp.admin)
+    receipt = await post(c, "menu", **doc)
+    assert erp.service.menu_receipt(erp.admin, {"receipt": receipt}) == receipt
+    return (await state(c))["menu"][0]
+
+
+async def _grant(c, *keys):
+    return await post(
+        c,
+        "menu/ingredient-policy",
+        menu_token=(await state(c))["menu_token"],
+        allowed=list(keys),
+        password=OWNER,
+    )
+
+
+@pytest.mark.parametrize("change", ["revoke", "rename", "rename_back", "remove_readd"])
+async def test_offline_ingredient_review_through_close(shop, erp, database, change):
+    from copy import deepcopy
+
+    from pos_v2.db import now
+
+    c = shop.c
+    iid = erp.variants[0]["ingredients"][0]["id"]
+    original = await _rename_ingredient(c, erp, iid, "蔥花")
+    ingredient = original["ingredients"][0]
+    key = ingredient["extra_key"]
+    await _grant(c, key)
+    line = dict(
+        shop.pay["lines"][0],
+        catalog_version_id=original["catalog_version_id"],
+        ingredients={iid: "extra"},
+    )
+    body = dict(
+        shop.pay,
+        lines=[line],
+        expected_minor=6500,
+        tendered_minor=6500,
+        captured_at=now().replace("+00:00", "Z"),
+    )
+    policy_version = (await state(c))["ingredient_policy_version"]
+    if change != "remove_readd":  # Also exercise a genuine unversioned legacy body.
+        body["ingredient_policy_version"] = policy_version
+    if change == "revoke":
+        await _grant(c)
+    elif change == "remove_readd":
+        product = erp.service.menus(erp.admin)["products"][0]
+        old_variants = deepcopy(product["variants"])
+        product.pop("effective_at")
+        for v in product["variants"]:
+            v["ingredients"] = []
+        updated = erp.service.save_menu(erp.admin, dict(product, no_ingredients=True))
+        await post(c, "menu", **erp.service.export_menu(erp.admin))
+        updated.pop("effective_at")
+        erp.service.save_menu(erp.admin, dict(updated, variants=old_variants, no_ingredients=False))
+        await post(c, "menu", **erp.service.export_menu(erp.admin))
+    else:
+        fresh = await _rename_ingredient(c, erp, iid, "青蔥")
+        if change == "rename":
+            await _grant(c, fresh["ingredients"][0]["extra_key"])
+            stale = (await state(c))["menu_token"]
+            await post(
+                c, "menu/ingredient-policy", 400, menu_token=stale, allowed=[key], password=OWNER
+            )
+        else:
+            await _rename_ingredient(c, erp, iid, "蔥花")
+
+    current = (await state(c))["menu"][0]
+    if change != "rename":
+        assert current["ingredients"][0]["extra_key"] == key
+        assert not current["ingredients"][0]["free_extra"]
+        new_line = dict(line, catalog_version_id=current["catalog_version_id"])
+        assert (await post(c, "payments", 400, **dict(body, lines=[new_line])))[
+            "error"
+        ] == "INGREDIENT_PAID"
+    error = "INGREDIENT_PAID" if change == "revoke" else "MENU_CHANGED"
+    assert (await post(c, "payments", 400, **body))["error"] == error
+    review = {"original": body, "reason": "已核對離線收款", "password": OWNER}
+    await post(shop.k, "payments/review", 403, **review)
+    await post(c, "payments/review", 403, **dict(review, password="wrong"))
+    await post(c, "payments/review", 400, **dict(review, reason=" "))
+    assert not (await state(c))["orders"]
+    ack = await post(c, "payments/review", **review)
+    assert await post(c, "payments", **body) == ack == await post(c, "payments/review", **review)
+    assert (await state(c))["menu"][0] == current
+    await post(shop.k, "progress", action="complete", **order(shop, 2))
+    await post(c, "handover", **order(shop, 3))
+    shop.shift.count(uid(), {10000: 1, 5000: 1, 1000: 1, 500: 1}, pending=0)
+    shop.shift.close(uid(), {}, pending=0)
+    pack = erp.package.inspect_package(shop.shift.export())
+    (snapshot,) = pack["data"]["order_snapshots"]
+    assert erp.package.normalize_order(pack, snapshot)["gross"] == 6500
+    assert snapshot["items"][0]["ingredient_changes"] == [
+        {"ingredient_id": iid, "name": "蔥花", "level": "extra"}
+    ]
+    sales = [
+        e
+        for e in pack["data"]["events"]
+        if e["event_type"] in ("order_placed", "payment_confirmed")
+    ]
+    assert len(sales) == 2
+    for event in sales:
+        assert event["authorized_by_id"] == event["actor_id"]
+        assert event["correction_reason"] == review["reason"]
+        assert event["occurred_at"] == body["captured_at"]
+    with connection(database) as db:
+        audit = db.execute("SELECT * FROM ingredient_policies ORDER BY seq").fetchall()
+        proof = db.execute("SELECT * FROM ingredient_payment_policies").fetchall()
+        assert len(proof) == 1 and proof[0]["policy_seq"] == policy_version
+        assert proof[0]["inferred"] == (change == "remove_readd")
+        assert [r["origin"] for r in audit] == {
+            "revoke": ["owner", "owner"],
+            "rename": ["owner", "menu_sync", "owner"],
+            "rename_back": ["owner", "menu_sync"],
+            "remove_readd": ["owner", "menu_sync"],
+        }[change]
+        assert key in json.loads(audit[0]["allowed"]) and json.loads(audit[1]["allowed"]) == {}
+
+
+async def test_never_authorized_extra_cannot_be_reviewed(shop, erp):
+    c = shop.c
+    iid = erp.variants[0]["ingredients"][0]["id"]
+    await _grant(c, (await state(c))["menu"][0]["ingredients"][0]["extra_key"])
+    p = await _rename_ingredient(c, erp, iid, "大腸")
+    line = dict(
+        shop.pay["lines"][0], catalog_version_id=p["catalog_version_id"], ingredients={iid: "extra"}
+    )
+    body = dict(shop.pay, lines=[line], expected_minor=6500)
+    assert (await post(c, "payments", 400, **body))["error"] == "INGREDIENT_PAID"
+    denied = await post(c, "payments/review", 400, original=body, password=OWNER, reason="核對原價")
+    assert denied["error"] == "INGREDIENT_PAID"
+    assert not (await state(c))["orders"]
+
+
+async def test_review_matches_exact_ingredient_policy_and_capture_window(shop, database):
+    from pos_v2.db import now
+
+    c = shop.c
+    ingredient = (await state(c))["menu"][0]["ingredients"][0]
+    key = ingredient["extra_key"]
+    await _grant(c, key)
+    old = (await state(c))["ingredient_policy_version"]
+    line = dict(shop.pay["lines"][0], ingredients={ingredient["id"]: "extra"})
+    original = dict(
+        shop.pay,
+        lines=[line],
+        expected_minor=6500,
+        ingredient_policy_version=old,
+        captured_at=now().replace("+00:00", "Z"),
+    )
+    await _grant(c)
+    gap = now().replace("+00:00", "Z")
+    await _grant(c, key)
+    new = (await state(c))["ingredient_policy_version"]
+    assert new > old
+    await _grant(c)
+    legacy_gap = dict(original, captured_at=gap)
+    del legacy_gap["ingredient_policy_version"]
+    for wrong in (
+        dict(original, ingredient_policy_version=new),
+        dict(original, ingredient_policy_version=9999999),
+        dict(original, captured_at=gap),
+        legacy_gap,
+        dict(original, captured_at=None),
+        dict(original, captured_at="2000-01-01T00:00:00Z"),
+        dict(original, captured_at="2099-12-31T23:00:00Z"),
+    ):
+        denied = await post(
+            c, "payments/review", 400, original=wrong, password=OWNER, reason="核對"
+        )
+        assert denied["error"] == "INGREDIENT_PAID"
+    assert not (await state(c))["orders"]
+    with connection(database) as db:
+        assert not db.execute("SELECT 1 FROM ingredient_payment_policies").fetchone()
+    ack = await post(c, "payments/review", original=original, password=OWNER, reason="原收款時有效")
+    assert await post(c, "payments", **original) == ack
+    for version in (new, None):
+        changed = dict(original, ingredient_policy_version=version)
+        assert (await post(c, "payments", 409, **changed))["error"] == "IDEMPOTENCY_CONFLICT"
+    assert len((await state(c))["orders"]) == 1
+
+
+async def test_ingredient_review_cannot_mix_menu_versions(shop, erp):
+    from copy import deepcopy
+
+    from pos_v2.db import now
+
+    c = shop.c
+    row = (await state(c))["menu"][0]
+    ingredient = row["ingredients"][0]
+    await _grant(c, ingredient["extra_key"])
+    version = (await state(c))["ingredient_policy_version"]
+    captured = now().replace("+00:00", "Z")
+    product = deepcopy(erp.product)
+    product.pop("effective_at")
+    product["variants"][0]["price"] = "75"
+    erp.service.save_menu(erp.admin, product)
+    await post(c, "menu", **erp.service.export_menu(erp.admin))
+    updated = (await state(c))["menu"][0]
+    assert updated["ingredients"][0]["free_extra"]
+    assert updated["catalog_version_id"] != row["catalog_version_id"]
+    for sku, at in ((updated, captured), (row, now().replace("+00:00", "Z"))):
+        line = dict(
+            shop.pay["lines"][0],
+            catalog_version_id=sku["catalog_version_id"],
+            ingredients={ingredient["id"]: "extra"},
+        )
+        wrong = dict(
+            shop.pay,
+            lines=[line],
+            expected_minor=sku["price_minor"],
+            ingredient_policy_version=version,
+            captured_at=at,
+        )
+        denied = await post(
+            c, "payments/review", 400, original=wrong, password=OWNER, reason="查價"
+        )
+        assert denied["error"] == "MENU_CHANGED"
+    assert not (await state(c))["orders"]
+
+
+@pytest.mark.parametrize("sleep_across_both", [False, True])
+async def test_scheduled_ingredient_cutovers_never_revive_old_grants(
+    shop, erp, database, sleep_across_both
+):
+    from copy import deepcopy
+    from datetime import UTC, datetime, timedelta
+
+    from pos_v2.contracts import digest
+
+    c = shop.c
+    initial = (await state(c))["menu"][0]["ingredients"][0]
+    await _grant(c, initial["extra_key"])
+    current = await state(c)
+    starts = datetime.now(UTC) + timedelta(days=1)
+    for n, name in enumerate(("預約新名", initial["name"]), 2):
+        doc = deepcopy(erp.doc)
+        data = doc["data"]
+        product = data["products"][0]
+        effective = starts + timedelta(days=n - 2)
+        product.update(version_id=uid(), revision=n, effective_at=effective.isoformat())
+        for v in product["variants"]:
+            for i in v["ingredients"]:
+                i["name"] = name
+        next(i for i in data["components"] if i["id"] == initial["id"])["name"] = name
+        doc.update(version=n, batch_id=uid(), content_hash=digest(data))
+        await post(c, "menu", **doc)
+        # Scheduled versions must not revoke current permission at import.
+        assert (await state(c))["menu"] == current["menu"]
+    with connection(database) as db:
+        assert db.execute("SELECT count(*) FROM ingredient_policies").fetchone()[0] == 1
+    if not sleep_across_both:
+        with patch("pos_v2.realtime.now", return_value=starts.isoformat(timespec="microseconds")):
+            active = (await state(c))["menu"][0]["ingredients"][0]
+            assert active["name"] == "預約新名" and not active["free_extra"]
+    with patch("pos_v2.realtime.now", return_value=(starts + timedelta(days=2)).isoformat()):
+        restored = await state(c)
+        assert restored["menu"][0]["ingredients"][0] == initial
+        assert restored["ingredient_policy_version"] > current["ingredient_policy_version"]
+    with connection(database) as db:
+        rows = db.execute("SELECT * FROM ingredient_policies WHERE origin='menu_sync'").fetchall()
+        assert len(rows) == 1
+        assert rows[0]["changed_at"] == starts.isoformat(timespec="microseconds")
+        assert not db.execute("SELECT 1 FROM menu_cutovers").fetchone()
+
+
+async def test_ingredient_upgrade_prunes_gap_in_older_menu_history(shop, erp, database):
+    # Recreate the previous schema, with consent silently retained through a rename and return.
+    c = shop.c
+    ingredient = (await state(c))["menu"][0]["ingredients"][0]
+    await _grant(c, ingredient["extra_key"])
+    await _rename_ingredient(c, erp, ingredient["id"], "新名稱")
+    await _rename_ingredient(c, erp, ingredient["id"], ingredient["name"])
+    with connection(database, write=True) as db:
+        db.execute("DROP TABLE ingredient_payment_policies")
+        db.execute("DROP TABLE menu_cutovers")
+        db.execute("DELETE FROM ingredient_policies WHERE origin='menu_sync'")
+        db.execute("ALTER TABLE ingredient_policies DROP COLUMN origin")
+    async with client(create_app(database, ORIGIN)) as restarted:
+        await post(restarted, "login", username="owner", password=OWNER)
+        assert (await state(restarted))["menu"][0]["ingredients"][0] == ingredient
+    with connection(database) as db:
+        assert [
+            r[0] for r in db.execute("SELECT origin FROM ingredient_policies ORDER BY seq")
+        ] == ["owner", "menu_sync"]
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+
+
+async def _two_ingredients(shop, erp):
+    c = shop.c
+    await _rename_ingredient(c, erp, erp.variants[0]["ingredients"][0]["id"], "蔥花")
+    product = erp.service.menus(erp.admin)["products"][0]
+    product.pop("effective_at")
+    ref = erp.service.save_menu_reference(
+        erp.admin, {"kind": "ingredient", "name": "香菜", "unit": "克"}
+    )
+    product["variants"][0]["ingredients"].append({"id": ref["data"]["id"], "quantity": "1"})
+    erp.service.save_menu(erp.admin, product)
+    await post(c, "menu", **erp.service.export_menu(erp.admin))
+    m = (await state(c))["menu"][0]
+    a, b = m["ingredients"]
+    assert [a["name"], b["name"]] == ["蔥花", "香菜"]
+    return m, a, b
+
+
+async def _reprice(shop, erp, *, recipe_change=False, price="75"):
+    product = erp.service.menus(erp.admin)["products"][0]
+    product.pop("effective_at")
+    variant = product["variants"][0]
+    variant["price"] = price
+    if recipe_change:
+        variant["ingredients"][0]["maximum"] = "9"
+    erp.service.save_menu(erp.admin, product)
+    receipt = await post(shop.c, "menu", **erp.service.export_menu(erp.admin))
+    assert erp.service.menu_receipt(erp.admin, {"receipt": receipt}) == receipt
+    return (await state(shop.c))["menu"]
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "add",
+        "remove",
+        "review",
+        "price",
+        "price_add",
+        "price_revoke",
+        "price_legacy",
+        "price_return",
+    ],
+)
+async def test_offline_extra_policy_and_price_to_erp(shop, erp, database, mode):
+    from pos_v2.db import now
+
+    c = shop.c
+    menu, a, b = await _two_ingredients(shop, erp)
+    keys = [a["extra_key"], b["extra_key"]]
+    await _grant(c, *(keys if mode == "remove" else keys[:1]))
+    seen = (await state(c))["ingredient_policy_version"]
+    if mode in ("remove", "add", "review", "price_add"):
+        await _grant(c, *(keys[:1] if mode == "remove" else keys))
+    price = mode.startswith("price")
+    if price:
+        await _reprice(shop, erp)
+    if mode == "price_return":
+        await _reprice(shop, erp, price="65")
+    actual = (await state(c))["ingredient_policy_version"]
+    line = dict(
+        shop.pay["lines"][0],
+        catalog_version_id=menu["catalog_version_id"],
+        ingredients={a["id"]: "extra"},
+    )
+    body = dict(
+        shop.pay,
+        lines=[line],
+        expected_minor=6500,
+        tendered_minor=6500,
+        captured_at=now().replace("+00:00", "Z"),
+    )
+    if mode != "price_legacy":
+        body["ingredient_policy_version"] = seen
+    if mode in ("review", "price_revoke"):
+        await _grant(c)
+    if price or mode == "review":
+        error = "MENU_CHANGED" if price else "INGREDIENT_PAID"
+        assert (await post(c, "payments", 400, **body))["error"] == error
+        approval = {"original": body, "reason": "核對原單", "password": OWNER}
+        if price:
+            assert (await post(c, "payments/review", 400, **approval))["error"] == "MENU_CHANGED"
+            approval["confirm_original_price"] = True
+        ack = await post(c, "payments/review", **approval)
+    else:
+        ack = await post(c, "payments", **body)
+    assert await post(c, "payments", **body) == ack
+    assert (await post(c, "payments", 409, **dict(body, ingredient_policy_version=seen + 1)))[
+        "error"
+    ] == "IDEMPOTENCY_CONFLICT"
+    await post(shop.k, "progress", action="complete", **order(shop, 2))
+    await post(c, "handover", **order(shop, 3))
+    shop.shift.count(uid(), {10000: 1, 5000: 1, 1000: 1, 500: 1}, pending=0)
+    shop.shift.close(uid(), {}, pending=0)
+    pack = erp.package.inspect_package(shop.shift.export())
+    assert pack["manifest"]["closure_status"] == "normal"
+    (snapshot,) = pack["data"]["order_snapshots"]
+    assert erp.package.normalize_order(pack, snapshot)["gross"] == 6500
+    (item,) = snapshot["items"]
+    assert item["catalog_version_id"] == menu["catalog_version_id"]
+    assert item["ingredient_changes"] == [
+        {"ingredient_id": a["id"], "name": "蔥花", "level": "extra"}
+    ]
+    with connection(database) as db:
+        (audit,) = db.execute("SELECT * FROM ingredient_payment_policies")
+        assert audit["policy_seq"] == actual
+        assert audit["client_policy_seq"] == body.get("ingredient_policy_version")
+        assert audit["price_reviewed"] == price
+
+
+async def test_policy_snapshot_intersection_and_revocation_gap(shop, erp, database):
+    from pos_v2.db import now
+
+    c = shop.c
+    m, a, b = await _two_ingredients(shop, erp)
+    await _grant(c, a["extra_key"])
+    first = (await state(c))["ingredient_policy_version"]
+    await _grant(c, b["extra_key"])
+    gap = now().replace("+00:00", "Z")
+    await _grant(c, a["extra_key"], b["extra_key"])
+    current = (await state(c))["ingredient_policy_version"]
+    line = dict(
+        shop.pay["lines"][0],
+        catalog_version_id=m["catalog_version_id"],
+        ingredients={a["id"]: "extra"},
+    )
+    both = dict(line, ingredients={a["id"]: "extra", b["id"]: "extra"})
+    body = dict(
+        shop.pay,
+        lines=[line],
+        expected_minor=6500,
+        captured_at=now().replace("+00:00", "Z"),
+        ingredient_policy_version=first,
+    )
+    legacy_gap = dict(body, captured_at=gap)
+    del legacy_gap["ingredient_policy_version"]
+    for wrong in [
+        dict(body, lines=[both]),  # tablet only allowed the first
+        dict(body, ingredient_policy_version=current - 1),  # tablet only allowed the second
+        dict(body, ingredient_policy_version=0),
+        dict(body, ingredient_policy_version=9999999),
+        dict(body, captured_at=gap),
+        legacy_gap,
+    ]:
+        assert (await post(c, "payments", 400, **wrong))["error"] == "INGREDIENT_PAID"
+        assert (
+            await post(
+                c,
+                "payments/review",
+                400,
+                original=wrong,
+                password=OWNER,
+                reason="核對",
+                confirm_original_price=True,
+            )
+        )["error"] == "INGREDIENT_PAID"
+    with connection(database) as db:
+        assert not db.execute("SELECT 1 FROM ingredient_payment_policies").fetchone()
+    assert not (await state(c))["orders"]
+    valid = dict(body, lines=[both], ingredient_policy_version=current)
+    ack = await post(c, "payments", **valid)
+    assert ack["movement"]["amount_minor"] == 6500
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "recipe",
+        "recipe_return",
+        "mixed",
+        "future",
+        "amount",
+        "revoked",
+        "owner",
+        "same_sibling",
+        "two_sizes",
+        "multi_price",
+    ],
+)
+async def test_review_price_scope(shop, erp, database, change):
+    from pos_v2.db import now
+
+    c = shop.c
+    a = (await state(c))["menu"][0]["ingredients"][0]
+    await _grant(c, a["extra_key"])
+    version = (await state(c))["ingredient_policy_version"]
+    old = [dict(row, ingredients={a["id"]: "extra"}) for row in shop.pay["lines"]]
+    earlier = now().replace("+00:00", "Z")
+    new = await _reprice(shop, erp, recipe_change=change in ("recipe", "recipe_return"))
+    if change == "recipe_return":
+        product = erp.service.menus(erp.admin)["products"][0]
+        product.pop("effective_at")
+        product["variants"][0]["ingredients"][0]["maximum"] = "8"
+        product["variants"][0]["price"] = "80"
+        erp.service.save_menu(erp.admin, product)
+        await post(c, "menu", **erp.service.export_menu(erp.admin))
+    if change == "revoked":
+        await _grant(c)
+    if change == "multi_price":
+        await _reprice(shop, erp, price="80")
+    at = now().replace("+00:00", "Z")
+    lines = old[:1]
+    amount = 6500
+    if change == "mixed":
+        lines = [old[0], dict(old[1], catalog_version_id=new[1]["catalog_version_id"])]
+        amount = 15000
+    elif change == "future":
+        lines = [dict(old[0], catalog_version_id=new[0]["catalog_version_id"])]
+        amount = 7500
+        at = earlier
+    elif change == "amount":
+        amount = 6400
+    elif change == "same_sibling":
+        lines = old[1:]
+        amount = 8500
+    elif change == "two_sizes":
+        lines = old
+        amount = 15000
+    body = dict(
+        shop.pay,
+        lines=lines,
+        expected_minor=amount,
+        captured_at=at,
+        ingredient_policy_version=version,
+    )
+    approval = {
+        "original": body,
+        "password": OWNER,
+        "reason": "核對舊價",
+        "confirm_original_price": True,
+    }
+    if change == "owner":
+        await post(c, "payments/review", 403, **dict(approval, password="wrong"))
+        await post(shop.k, "payments/review", 403, **approval)
+        await post(c, "payments/review", 400, **dict(approval, reason=" "))
+    elif change in ("same_sibling", "two_sizes", "multi_price"):
+        ack = await post(c, "payments/review", **approval)
+        assert ack["movement"]["amount_minor"] == amount
+        assert await post(c, "payments", **body) == ack
+        return
+    else:
+        error = await post(c, "payments/review", 400, **approval)
+        assert error["error"] == ("INGREDIENT_PAID" if change == "revoked" else "MENU_CHANGED")
+    assert not (await state(c))["orders"]
+    with connection(database) as db:
+        assert not db.execute("SELECT 1 FROM ingredient_payment_policies").fetchone()
+
+
+async def test_policy_audit_upgrade_retains_inferred_and_explicit(shop, database):
+    from pos_v2.db import prepare_ingredient_policies
+
+    c = shop.c
+    a = (await state(c))["menu"][0]["ingredients"][0]
+    await _grant(c, a["extra_key"])
+    seq = (await state(c))["ingredient_policy_version"]
+    line = dict(shop.pay["lines"][0], ingredients={a["id"]: "extra"})
+    for version in (seq, None):
+        await post(
+            c,
+            "payments",
+            **dict(
+                shop.pay,
+                lines=[line],
+                expected_minor=6500,
+                order_id=uid(),
+                command_id=uid(),
+                ingredient_policy_version=version,
+            ),
+        )
+    with connection(database, write=True) as db:
+        db.execute("ALTER TABLE ingredient_payment_policies DROP COLUMN client_policy_seq")
+        db.execute("ALTER TABLE ingredient_payment_policies DROP COLUMN price_reviewed")
+        for _ in range(2):
+            prepare_ingredient_policies(db)
+            rows = db.execute(
+                "SELECT policy_seq,inferred,client_policy_seq,price_reviewed FROM ingredient_payment_policies ORDER BY inferred"
+            )
+            assert list(map(tuple, rows)) == [(seq, 0, seq, 0), (seq, 1, None, 0)]
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+
+
+async def test_review_scheduled_price_uses_only_effective_versions(shop, erp):
+    from copy import deepcopy
+    from datetime import UTC, datetime, timedelta
+
+    from pos_v2.contracts import digest
+
+    c = shop.c
+    a = (await state(c))["menu"][0]["ingredients"][0]
+    await _grant(c, a["extra_key"])
+    version = (await state(c))["ingredient_policy_version"]
+    tomorrow = datetime.now(UTC) + timedelta(days=1)
+    doc = deepcopy(erp.doc)
+    product = doc["data"]["products"][0]
+    product.update(version_id=uid(), revision=2, effective_at=tomorrow.isoformat())
+    product["variants"][0]["price"] = "75"
+    doc.update(version=2, batch_id=uid(), content_hash=digest(doc["data"]))
+    await post(c, "menu", **doc)
+    line = dict(shop.pay["lines"][0], ingredients={a["id"]: "extra"})
+    approval = {"reason": "核對預約調價", "password": OWNER, "confirm_original_price": True}
+    body = dict(
+        shop.pay,
+        lines=[line],
+        expected_minor=6500,
+        ingredient_policy_version=version,
+        captured_at=tomorrow.isoformat().replace("+00:00", "Z"),
+    )
+    future = dict(
+        body,
+        lines=[dict(line, catalog_version_id=product["version_id"])],
+        expected_minor=7500,
+        captured_at=(tomorrow - timedelta(seconds=1)).isoformat().replace("+00:00", "Z"),
+    )
+    with patch("pos_v2.shifts.now", return_value=(tomorrow + timedelta(seconds=1)).isoformat()):
+        assert (await post(c, "payments/review", 400, original=future, **approval))[
+            "error"
+        ] == "MENU_CHANGED"
+        assert (await post(c, "payments", 400, **body))["error"] == "MENU_CHANGED"
+        ack = await post(c, "payments/review", original=body, **approval)
+        assert ack["movement"]["amount_minor"] == 6500
+
+
+async def test_price_review_without_ingredient_extra_unchanged(shop, erp):
+    from pos_v2.db import now
+
+    await _reprice(shop, erp)
+    body = dict(shop.pay, captured_at=now().replace("+00:00", "Z"))
+    assert (await post(shop.c, "payments", 400, **body))["error"] == "MENU_CHANGED"
+    ack = await post(shop.c, "payments/review", original=body, reason="核對舊價", password=OWNER)
+    assert ack["movement"]["amount_minor"] == 15000

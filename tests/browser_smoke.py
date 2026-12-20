@@ -72,6 +72,13 @@ def menu():
             }
         )
     data["products"][0]["variants"].extend(data["products"].pop(1)["variants"])
+    food = data["products"][0]
+    food["no_ingredients"] = False
+    for name in ("滷大腸", "蔥花"):
+        ref = {"id": uid(), "name": name, "unit": "克"}
+        data["components"].append(dict(ref, kind="ingredient", active=True))
+        for variant in food["variants"]:
+            variant["ingredients"].append(dict(ref, quantity="5"))
     return canonical(
         {
             "format": "peiding-menu.v1",
@@ -118,7 +125,7 @@ def remake_scenario(c, k, folder):
     button(c, "點餐").click()
     c.locator(".product").first.click()
     button(c, "客製").click()
-    c.locator("#fields select").select_option("none")
+    c.locator("#fields select:not([name^=ingredient-])").select_option("none")
     c.locator("[name=note]").fill("外帶")
     button(c, "儲存").click()
     c.locator(".product").first.click()
@@ -161,7 +168,18 @@ def remake_scenario(c, k, folder):
     assert k.locator(".ticket .line").count() == 2
     assert "辣醬不加 · 外帶" in k.locator(".ticket").inner_text()
     assert "製作錯誤 · 誤加辣醬" in k.locator(".ticket").inner_text()
-    assert k.locator(".remake-tag").count() == 2
+    assert k.locator(".line .remake-tag").count() == 2
+    assert "第 1 次補做" in k.locator(".ticket .remake-tag").first.inner_text()
+    assert not k.locator(".recipe[open]").count()
+    recipe = k.locator(".ticket .line").first.locator(".recipe")
+    recipe.first.locator("summary").tap()
+    assert "大腸 5 克" in recipe.first.inner_text()
+    assert "辣醬不加 · 外帶" in k.locator(".ticket .note").first.inner_text()
+    assert not recipe.last.locator("p").is_visible()
+    recipe.last.locator("summary").tap()
+    assert "辣醬" in recipe.last.inner_text()
+    recipe.first.locator("summary").tap()
+    assert not recipe.first.locator("p").is_visible()
     assert "2. 大腸麵線" not in k.locator(".ticket").inner_text()
     k.screenshot(path=folder / "remake-kitchen.png", full_page=True)
     button(k, "接單").tap()
@@ -189,12 +207,39 @@ def remake_scenario(c, k, folder):
     )
 
 
+def open_emergency(page):
+    if not page.locator(".emergency[open]").count():
+        page.locator(".emergency summary").first.click()
+
+
 def field_scenario(c, k, folder):
     button(k, "返回進行中").click()
     button(c, "菜單").click()
+    button(c, "免費加量設定").tap()
+    choices = c.locator(".menu-review label")
+    assert choices.count() == 2  # Both sizes share the same two ERP ingredients.
+    assert not choices.filter(has_text="滷大腸").locator("input").is_checked()
+    onion = choices.filter(has_text="蔥花").locator("input")
+    assert not onion.is_checked()
+    onion.check()
+    c.screenshot(path=folder / "ingredient-policy.png")
+    enter_password(c, "test-owner-password")
+    button(c, "儲存設定").tap()
+    c.locator("dialog").wait_for(state="hidden")
+    button(c, "免費加量設定").tap()
+    assert onion.is_checked()
+    button(c, "返回").tap()
+    print("PASS owner opt-in for scallions only, renamed main ingredient remains restricted")
     for name, price in (("加大腸", "25"), ("加蚵仔", "30"), ("加純羹湯", "30")):
         button(c, "＋ 新增加料").tap()
-        c.locator("[name=name]").fill(name)
+        c.locator("[name=preset]").select_option(name)
+        assert c.locator("[name=name]").input_value() == name
+        assert c.locator("[name=price]").input_value() == price
+        if name == "加大腸":
+            c.locator("[name=scope]").select_option("specific")
+            c.locator("#addon-targets label").filter(has_text="大腸麵線 · 小碗").locator(
+                "input"
+            ).check()
         c.locator("[name=price]").fill(price)
         button(c, "儲存").tap()
         c.locator("dialog").wait_for(state="hidden")
@@ -214,13 +259,17 @@ def field_scenario(c, k, folder):
     button(c, "點餐").tap()
     c.locator(".product").first.click()
     button(c, "客製").tap()
-    assert c.locator("#fields select option").all_text_contents() == [
+    main = c.locator("#fields label").filter(has_text="滷大腸").locator("select")
+    assert main.locator("option").all_text_contents() == ["正常", "不加", "少量"]
+    main.select_option("less")
+    c.locator("#fields label").filter(has_text="蔥花").locator("select").select_option("extra")
+    assert c.locator("#fields select:not([name^=ingredient-]) option").all_text_contents() == [
         "正常",
         "不加",
         "少量",
         "加量",
     ]
-    c.locator("#fields select").select_option("less")
+    c.locator("#fields select:not([name^=ingredient-])").select_option("less")
     c.locator(".addon-choice").filter(has_text="加大腸").locator("input[type=checkbox]").check()
     count = c.get_by_label("加大腸數量")
     assert count.input_value() == "1"
@@ -228,7 +277,37 @@ def field_scenario(c, k, folder):
     c.locator("dialog h2").click()
     c.screenshot(path=folder / "addons.png")
     button(c, "儲存").click()
+    for enabled in (False, True):
+        button(c, "菜單").tap()
+        button(c, "免費加量設定").tap()
+        onion.set_checked(enabled)
+        enter_password(c, "test-owner-password")
+        button(c, "儲存設定").tap()
+        c.locator("dialog").wait_for(state="hidden")
+        button(c, "點餐").tap()
+        if not enabled:
+            button(c, "收款").tap()
+            c.locator("#notice").filter(has_text="免費加量設定已變更").wait_for()
+            assert not c.locator("dialog[open]").count()
+            assert "蔥花加量" in c.locator(".cartlist").inner_text()
+    print("PASS revoked extra blocks payment and preserves the unpaid draft")
+    button(c, "再一份").tap()
+    c.locator(".cart .price").filter(has_text="$230").wait_for()
+    copied = c.locator(".cartlist .line").nth(1)
+    copied.get_by_role("button", name="客製").tap()
+    assert c.get_by_label("加大腸數量").input_value() == "2"
+    main.select_option("none")
+    c.get_by_label("加大腸數量").fill("1")
+    button(c, "儲存").tap()
+    copied.filter(has_text="大腸不加").wait_for()
+    assert "大腸少量" in c.locator(".cartlist .line").first.inner_text()
+    assert c.locator(".cart .price").inner_text() == "$205"
+    copied.get_by_role("button", name="移除").tap()
     button(c, "紅茶 單杯 $20").click()
+    c.locator(".cartlist .line").last.get_by_role("button", name="客製").tap()
+    c.locator("dialog h2").filter(has_text="紅茶").wait_for()
+    assert not c.locator(".addon-choice").count()
+    button(c, "返回").tap()
     button(c, "收款").click()
     cash = c.locator("[name=cash]")
     assert cash.input_value() == "135"
@@ -247,7 +326,7 @@ def field_scenario(c, k, folder):
         window.tones = 0
         const el = document.querySelector('#notice')
         new MutationObserver(() => {
-          if(el.textContent.endsWith('餐點已完成')) readyAlerts.push(el.textContent)
+          if(el.textContent.includes('製作區已完成')) readyAlerts.push(el.textContent)
         }).observe(el,{childList:true})
         const create = AudioContext.prototype.createOscillator
         AudioContext.prototype.createOscillator = function() { window.tones++; return create.call(this) }
@@ -258,6 +337,7 @@ def field_scenario(c, k, folder):
         button(k, "開始製作").click()
         button(k, "全部完成").wait_for()
         text = k.locator(".ticket").inner_text()
+        assert "大腸少量" in text and "蔥花加量" in text
         assert "辣醬少量" in text and "加大腸 × 2" in text
         if n == 2:
             c.context.set_offline(True)
@@ -267,9 +347,15 @@ def field_scenario(c, k, folder):
             k.locator(".ticket .status").filter(has_text="可出餐").wait_for()
             c.context.set_offline(False)
         c.wait_for_function("n => readyAlerts.length === n", arg=n)
-        assert c.evaluate("tones") == 2 * n
+        assert c.evaluate("tones") == (2 if n == 1 else 8)
+        assert ("尚有 1 份飲品待完成" if n == 1 else "可出餐") in c.evaluate("readyAlerts.at(-1)")
 
+    button(c, "點餐").tap()
+    c.locator(".product").first.wait_for()
     finish_food(1)
+    assert c.locator(".product").first.is_visible()
+    assert c.locator("#notice").is_visible()
+    button(c, "出餐進度").tap()
     assert button(c, "飲品完成").is_visible() and not button(c, "確認出餐").count()
     assert c.locator(".ticket .status").inner_text() == "待製作飲品"
     c.screenshot(path=folder / "food-ready.png")
@@ -284,6 +370,7 @@ def field_scenario(c, k, folder):
     button(c, "確認補做").tap()
     button(c, "飲品完成").tap()
     button(c, "飲品完成").wait_for(state="hidden")
+    assert "飲品已完成，等待製作區" in c.locator("#notice").inner_text()
     assert not button(c, "確認出餐").count()
     revision = c.locator(".ticket").get_attribute("data-revision")
     k.locator(f'.ticket[data-revision="{revision}"]').wait_for()
@@ -292,6 +379,7 @@ def field_scenario(c, k, folder):
     button(c, "確認出餐").tap()
     button(c, "出餐記錄").tap()
     entry = c.locator(".record").filter(has_text="加大腸").first.inner_text()
+    assert "大腸少量" in entry and "蔥花加量" in entry
     assert "辣醬少量" in entry and "加大腸 × 2" in entry and "$135" in entry
     button(c, "點餐").tap()
     button(c, "紅茶 單杯 $20").tap()
@@ -303,7 +391,7 @@ def field_scenario(c, k, folder):
     button(c, "飲品完成").tap()
     button(c, "確認出餐").tap()
     button(c, "確認出餐").wait_for(state="hidden")
-    assert c.evaluate("[readyAlerts.length,tones]") == [2, 4]
+    assert c.evaluate("[readyAlerts.length,tones]") == [2, 12]
     # An already known price change should be caught before collecting cash.
     button(c, "點餐").tap()
     c.locator(".product").first.click()
@@ -336,7 +424,10 @@ def offset_closing(c, folder):
     c.locator("input[name=suffix]").fill("01234")
     c.locator("input[name=amount]").fill("65")
     button(c, "確認相符").click()
+    open_emergency(c)
     button(c, "廚房離線代完成").tap()
+    c.locator("input[name=reason]").fill("平板斷線")
+    enter_password(c, "test-owner-password")
     button(c, "確認代完成").tap()
     button(c, "確認出餐").tap()
     button(c, "關帳").tap()
@@ -366,7 +457,7 @@ def offset_closing(c, folder):
     button(c, "輸入開班現金").wait_for()
     button(c, "報表").tap()
     report = c.locator(".shift-report").first
-    report.locator("summary").click()
+    report.locator(":scope > summary").click()
     for text in (
         "例外關帳",
         "現金溢收 $50",
@@ -377,6 +468,13 @@ def offset_closing(c, folder):
         "應入帳總額 $65",
     ):
         assert text in report.inner_text()
+    report.locator(".breakdown summary").tap()
+    assert "01234" in report.inner_text()
+    assert "已核對" in report.inner_text()
+    c.locator('[data-fold="extras"] summary').tap()
+    assert "加大腸" in c.locator('[data-fold="extras"]').inner_text()
+    c.locator('[data-fold^="group-"] summary').first.tap()
+    assert c.locator(".daily-report").evaluate("el => el.scrollWidth <= el.clientWidth")
     c.screenshot(path=folder / "bank-report.png", full_page=True)
     print("PASS equal opposite discrepancies require both approvals and exception close")
 
@@ -523,7 +621,7 @@ def scenario(browser, url, folder):
         check_categories()
         c.locator(".product").first.click()
         button(c, "客製").click()
-        c.locator("#fields select").select_option("none")
+        c.locator("#fields select:not([name^=ingredient-])").select_option("none")
         c.locator("[name=note]").fill("外帶")
         button(c, "儲存").click()
         c.screenshot(path=folder / "cashier.png")
@@ -556,12 +654,16 @@ def scenario(browser, url, folder):
         button(c, "確認收款").click()
         button(c, "出餐進度").click()
         assert not button(c, "飲品完成").count()
+        open_emergency(c)
         button(c, "廚房離線代完成").click()
         c.get_by_text("僅限廚房平板斷線", exact=False).wait_for()
         c.screenshot(path=folder / "fallback.png")
         button(c, "返回").click()
         assert not button(c, "確認出餐").count()
+        open_emergency(c)
         button(c, "廚房離線代完成").click()
+        c.locator("input[name=reason]").fill("平板斷線")
+        enter_password(c, "test-owner-password")
         button(c, "確認代完成").click()
         button(c, "確認出餐").click()
         c.locator(".ticket.handed").get_by_role("button", name="核對轉帳", exact=True).click()
@@ -611,7 +713,7 @@ def scenario(browser, url, folder):
         enter_password(c, "test-owner-password")
         button(c, "確認入帳相符").tap()
         c.locator("dialog").wait_for(state="hidden")
-        c.get_by_role("main").get_by_text("銀行相符", exact=True).wait_for()
+        c.get_by_role("main").get_by_text("銀行相符 $0", exact=True).wait_for()
         button(c, "重新覆點（限一次）").click()
         for amount in ("100", "50", "10", "5"):
             c.locator(f'[name="{amount}"]').fill("1")
@@ -622,6 +724,7 @@ def scenario(browser, url, folder):
         c.locator('[name="100"]').fill("1")
         assert c.locator('[data-withdraw="100"]').inner_text() == "0"
         assert c.locator('[data-withdraw="50"]').inner_text() == "1"
+        assert c.locator('[data-subtotal="50"]').inner_text() == "小計 $50"
         assert "總應取出金額 $65" in c.locator("#subtotal").inner_text()
         c.screenshot(path=folder / "withdraw.png")
         button(c, "確認關帳").click()
@@ -695,6 +798,261 @@ def scenario(browser, url, folder):
         k.context.close()
 
 
+def preferences(browser, url, folder):
+    import io
+    import wave
+
+    ctx = browser.new_context(
+        ignore_https_errors=True, has_touch=True, viewport={"width": 960, "height": 720}
+    )
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.set_default_timeout(7500)
+    page.goto(url)
+
+    def login(role, secret):
+        page.locator("#login [name=username]").select_option(role)
+        enter_password(page, secret)
+        button(page, "登入").click()
+        button(page, "設定").click()
+
+    login("worker", "test-worker-password")
+    assert not button(page, "更改密碼").count()
+    assert not page.locator("[data-sound=payment]").count()
+    page.locator("#back").click()
+    button(page, "登出").click()
+    login("owner", "test-owner-password")
+    page.screenshot(path=folder / "sound-settings.png")
+    page.evaluate("""() => {
+      window.plays = []
+      const start = AudioBufferSourceNode.prototype.start
+      AudioBufferSourceNode.prototype.start = function(...args) {
+        window.plays.push(this.buffer.length)
+        return start.apply(this, args)
+      }
+    }""")
+    for n, kind in enumerate(("notice", "payment"), 1):
+        box = page.locator("[data-sound=" + kind + "]")
+        box.locator("select").select_option("custom")
+        picker = box.locator("input[type=file]")
+        if n == 1:
+            picker.set_input_files(
+                {"name": "invalid.wav", "mimeType": "audio/wav", "buffer": b"not audio"}
+            )
+            box.locator(".preview").click()
+            page.get_by_text("無法讀取音檔", exact=False).wait_for()
+        data = io.BytesIO()
+        with wave.open(data, "wb") as audio:
+            audio.setparams((1, 2, 24000, 0, "NONE", "NONE"))
+            audio.writeframes(b"\x00\x12\x00\xee" * (1200 * n))
+        picker.set_input_files(
+            {"name": "tone.wav", "mimeType": "audio/wav", "buffer": data.getvalue()}
+        )
+        box.locator("input[type=range]").fill(str(n * 20))
+        box.locator(".preview").click()
+        page.wait_for_function("n => plays.length === n", arg=n)
+    assert page.evaluate("plays") == [2400, 4800]
+    button(page, "儲存音效").click()
+    page.locator("dialog").wait_for(state="hidden")
+    page.reload()
+    button(page, "設定").click()
+    assert page.locator(".sound-box output").all_text_contents() == ["20%", "40%"]
+    assert page.locator(".sound-box select").evaluate_all("els=>els.map(el=>el.value)") == [
+        "custom",
+        "custom",
+    ]
+    button(page, "更改密碼").click()
+    page.screenshot(path=folder / "password-settings.png")
+    for match in (False, True):
+        assert page.locator("#fields input[type=password]").count() == 3
+        assert page.locator("#fields input").evaluate_all("els=>els.every(el=>!el.value)")
+        page.locator("#owner-password").fill("test-owner-password")
+        page.locator("#new-secret").fill("test-changed-owner")
+        page.locator("#repeat-secret").fill("test-changed-owner" if match else "different")
+        button(page, "確認更改").click()
+        if not match:
+            page.get_by_text("兩次輸入的新密碼不同").wait_for()
+    login("owner", "test-changed-owner")
+    assert page.locator(".sound-box output").all_text_contents() == ["20%", "40%"]
+    assert not errors, errors
+    ctx.close()
+    print(
+        "PASS password confirmation, session revocation, role controls, local WAV preview and persistence"
+    )
+
+
+def peak(browser, url, folder):
+    """Load through two signed-in browser sessions, watching the real SSE screens."""
+    import json
+
+    errors = []
+
+    def post(page, route, **payload):
+        r = page.request.post(url + "/api/" + route, data=payload, headers={"Origin": url})
+        assert r.ok, (route, r.status, r.json().get("error"))
+        return r.json()
+
+    def session(role):
+        page = browser.new_page(
+            ignore_https_errors=True, has_touch=True, viewport={"width": 1024, "height": 768}
+        )
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.set_default_timeout(12000)
+        post(page, "login", username=role, password="test-" + role + "-password")
+        page.goto(url)
+        page.locator("#tools .live").wait_for()
+        return page
+
+    c, k = session("owner"), session("worker")
+    sid = uid()
+
+    def command():
+        return {"shift_id": sid, "command_id": uid()}
+
+    def snapshot():
+        return c.request.get(url + "/api/state").json()
+
+    try:
+        post(c, "menu", **json.loads(menu()))
+        post(c, "shifts/open", **command(), counts={"100000": 4, "10000": 1, "5000": 1, "1000": 3})
+        addon = {"addon_id": uid(), "version_id": uid()}
+        post(c, "addons", **addon, name="加大腸", unit_price_minor=2500, active=True)
+        foods = snapshot()["menu"]
+        bowl = next(m for m in foods if m["price_minor"] == 6500)
+        tea = next(m for m in foods if m["route"] == "cashier_drink")
+
+        def line(m, **changes):
+            return {"sku_id": m["sku_id"], "catalog_version_id": m["catalog_version_id"], **changes}
+
+        food, drink = line(bowl), line(tea)
+        custom = line(bowl, sauces={bowl["sauces"][0]["id"]: "less"})
+        extra = line(bowl, addons=[dict(addon, count=1)])
+        batches = (
+            [([food], 65)] * 5
+            + [([food, drink], 85)] * 5
+            + [([drink], 20)] * 2
+            + [([food, custom], 130)] * 3
+            + [([extra], 90)] * 2
+            + [([extra, drink], 110), ([food], 65)]
+        )
+        button(c, "報表").tap()
+        c.locator(".report-numbers").filter(has_text="營業中").wait_for()
+        assert not button(k, "報表").count()
+        for lines, due in batches:
+            payload = dict(
+                command(),
+                order_id=uid(),
+                lines=lines,
+                expected_minor=due * 100,
+                method="cash",
+                tendered_minor=20000,
+            )
+            post(c, "payments", **payload)
+            if len(lines) == 2:
+                post(c, "payments", **payload)
+        k.locator(".ticket").nth(16).wait_for()
+        assert k.locator(".ticket").count() == 17
+        c.locator(".metrics").filter(has_text="19 / 19 筆").wait_for()
+        rows = snapshot()["orders"]
+        assert [r["number"] for r in rows] == [f"{n:03}" for n in range(1, 20)]
+        assert "辣醬少量" in k.locator(".ticket").nth(12).inner_text()
+        k.screenshot(path=folder / "peak.png")
+        for n, r in enumerate(rows, 1):
+            oid = r["id"]
+            rev = r["revision"]
+
+            def ref(rev, oid=oid):
+                return dict(command(), order_id=oid, revision=rev)
+
+            if n >= 18:
+                item = r["lines"][0]
+                refund = post(
+                    c,
+                    "refunds/approve",
+                    **ref(rev),
+                    item_ids=[item["id"]],
+                    amount_minor=item["due_minor"],
+                    reason="測試取消",
+                    password="test-owner-password",
+                )
+                post(c, "refunds/deliver", **command(), order_id=oid, refund_id=refund["refund_id"])
+                rev += 2
+                if n == 19:
+                    continue
+            steps = [(k, "complete", "kitchen"), (c, "complete_drinks", "cashier_drink")]
+            if n % 2:
+                steps.reverse()
+            for page, action, route in steps:
+                count = sum(i["route"] == route for i in r["lines"][1 if n == 18 else 0 :])
+                if count:
+                    post(page, "progress", **ref(rev), action=action)
+                    rev += count
+            post(c, "handover", **ref(rev))
+        k.locator(".ticket").first.wait_for(state="hidden")
+        original = snapshot()["orders"][0]
+        post(
+            c,
+            "remake",
+            **command(),
+            order_id=original["id"],
+            revision=original["revision"],
+            item_ids=[original["lines"][0]["id"]],
+            reason="漏做",
+        )
+        k.locator(".ticket").filter(has_text="第 1 次補做").wait_for()
+        button(k, "接單").tap()
+        button(k, "開始製作").tap()
+        button(k, "全部完成").tap()
+        c.locator('[data-fold="remakes"]').filter(has_text="免費補做 1 次").wait_for()
+        button(c, "可出餐 1").tap()
+        button(c, "確認出餐").tap()
+        button(c, "確認出餐").wait_for(state="hidden")
+        button(c, "報表").tap()
+        c.locator(".metrics").filter(has_text="18 / 19 筆").wait_for()
+        daily = c.request.get(url + "/api/reports/daily").json()
+        t = daily["totals"]
+        assert t["valid"] == 18 and t["sales"] == 19 and t["cancelled_items"] == 2
+        assert t["quantity"] == 26 and t["remade_items"] == 1
+        assert t["addon_amount"] == 5000 and t["refund"] == 15500
+        assert t["received"] == sum(due * 100 for _, due in batches)
+        assert t["revenue"] == t["cash"] == t["received"] - 15500 == t["product_amount"] + 5000
+        for key in ("refunds", "remakes", "extras"):
+            c.locator(f'[data-fold="{key}"] summary').tap()
+        c.screenshot(path=folder / "live-report.png", full_page=True)
+        button(c, "關帳").tap()
+        button(c, "開始盤點").tap()
+        for value, count in [(500, 5), (100, 16), (50, 21), (10, 41), (5, 20)]:
+            c.locator(f'[name="{value}"]').fill(str(count))
+        button(c, "確認送出").tap()
+        c.get_by_text("現金溢收 $100", exact=True).wait_for()
+        button(c, "查核並核准差額").tap()
+        c.locator("input[name=reason]").fill("合成盤點")
+        enter_password(c, "test-owner-password")
+        button(c, "核准差額").tap()
+        button(c, "例外關帳").tap()
+        for value, count in [(500, 4), (100, 15), (50, 20), (10, 40), (5, 20)]:
+            c.locator(f'[name="{value}"]').fill(str(count))
+            assert (
+                c.locator(f'[data-subtotal="{value}"]').inner_text()
+                == f"小計 ${value if value != 5 else 0}"
+            )
+        assert "取出 4 張／枚 · 總應取出金額 $660" in c.locator("#subtotal").inner_text()
+        c.locator("dialog h2").click()
+        c.screenshot(path=folder / "withdraw-660.png", full_page=True)
+        enter_password(c, "test-owner-password")
+        button(c, "確認例外關帳").tap()
+        button(c, "輸入開班現金").wait_for()
+        print("PASS denomination subtotals, 4 pieces / $660 withdrawn and exception close")
+        assert not errors, errors
+        print(
+            "PASS 19 orders, 1 remake, retries, mixed stations, partial & full refund, live owner report"
+        )
+    finally:
+        c.context.close()
+        k.context.close()
+
+
 def main(run=scenario, wrap=lambda app: app):
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as sock:
         path = Path(tmp)
@@ -750,4 +1108,6 @@ def main(run=scenario, wrap=lambda app: app):
 
 
 if __name__ == "__main__":
+    main(peak)
+    main(preferences)
     main()
