@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#133f37">
-  <meta name="description" content="沛鼎門市更新指南。先更新 ERP 0.22.1，再更新 POS 0.4.3 TEST。兩份 ZIP 的操作步驟與新版功能。">
+  <meta name="description" content="沛鼎門市更新指南。ERP 0.21.0 一次直升 0.22.1。另可獨立更新 POS 0.4.3 TEST。下載與操作步驟。">
   <title>沛鼎門市更新指南｜ERP 0.22.1 與 POS 0.4.3</title>
   <style>
     *{box-sizing:border-box}
@@ -24,6 +24,10 @@
     nav a{flex:1;text-align:center;text-decoration:none;background:#e2ede5;border-radius:12px;padding:11px 0;font-size:1rem}
     nav a:hover,nav a:focus-visible{background:#cfe5d9}
     section,aside{scroll-margin-top:12px}
+    .download{display:flex;justify-content:center;align-items:center;gap:8px;min-height:50px;padding:10px 8px;background:#116052;border-radius:10px;color:white;text-decoration:none;text-align:center;line-height:1.4;margin-top:12px}
+    .download:hover,.download:focus-visible{background:#133f37}
+    .download svg{width:22px;height:22px;flex-shrink:0}
+    .scope{margin:12px 0;font-size:1rem}
     .intro{margin:2px 0 18px}
     .card{padding:clamp(16px,4vw,30px);background:white;border:1px solid #d6dfd7;border-radius:20px;margin-bottom:18px}
     .heading{display:flex;align-items:center;gap:14px}
@@ -76,8 +80,8 @@
         </svg>
         沛鼎麵線｜門市更新指南
       </a>
-      <h1>先更新 ERP，再更新 POS</h1>
-      <p>兩份檔案都用 Windows 筆電下載。<br>ERP 要解壓縮，POS 要保留 ZIP 原檔。</p>
+      <h1>ERP 直升與 POS 更新</h1>
+      <p>ERP 0.21.0 一次升到 0.22.1。<br>POS 0.4.3 可先更新，獨立測試點餐和出餐。</p>
     </div>
     <svg class="devices" viewBox="0 0 180 126" fill="none" stroke="#133f37" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <rect x="13" y="18" width="128" height="82" rx="8" fill="#99d2b8"/>
@@ -92,24 +96,26 @@
   </div></header>
   <main>
     <nav aria-label="跳到指定段落">
-      <a href="#erp">① ERP</a><a href="#pos">② POS</a><a href="#changes">這次改了什麼</a>
+      <a href="#erp">ERP 直升</a><a href="#pos">POS 更新</a><a href="#changes">這次改了什麼</a>
     </nav>
-    <p class="intro">用收到分享的 Google 帳號開啟雲端硬碟，複製下方檔名搜尋並下載。若目前版本和下方起始版本不同，請先聯絡 Kris。</p>
+    <p class="intro">請在 Windows 筆電用<strong>收到分享的 Google 帳號</strong>登入，點下方按鈕後，在雲端硬碟按「下載」。若顯示需要存取權，先確認登入帳號。</p>
     <section id="erp" class="card" aria-labelledby="erp-title">
       <div class="heading">
         <span class="num">1</span>
-        <div><h2 id="erp-title">更新 ERP</h2><p class="version">0.22.0 → 0.22.1</p></div>
+        <div><h2 id="erp-title">ERP 一次直升</h2><p class="version">0.21.0 → 0.22.1</p></div>
       </div>
+      <p class="scope"><strong>目前是 v0.21.0</strong> 才用這份直升包，免裝 v0.22.0。已在 v0.22.0 的門市請用原先分享的小型更新包。已是 v0.22.1 可跳過。</p>
       <div class="file">
         <div><b>全部解壓縮</b><button hidden type="button" aria-label="複製 ERP 檔名">複製檔名</button></div>
-        <span>沛鼎ERP_v0.22.1_商品收合與銀行關帳核對_小型更新包.zip</span>
+        <span>沛鼎ERP_v0.21.0直升v0.22.1.zip</span>
+        <a class="download" href="https://drive.google.com/file/d/1GJqYE5Iry2_o6JXUA-wsoYU8Za4QDFRM/view" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下載 ERP 直升包</a>
       </div>
       <ol>
         <li>用原本的 Windows 帳號操作。請大家先儲存工作、停止使用 ERP，確認每日備份正常後關閉 ERP 網頁。</li>
-        <li>在下載的 ZIP 按右鍵，選「<strong>全部解壓縮</strong>」，解壓到新的空資料夾。原安裝資料夾請保留。</li>
-        <li>開啟解壓後的資料夾，雙擊一次「<strong>開始更新.bat</strong>」，等候完成。</li>
+        <li>確認 ZIP 檔名含「<strong>v0.21.0直升v0.22.1</strong>」，按右鍵選「全部解壓縮」，放進新的空資料夾。保留原安裝資料夾，不要混用上次解壓的檔案。</li>
+        <li>開啟新資料夾，雙擊一次「<strong>開始更新.bat</strong>」，等候完成。「先檢查ERP.bat」只會檢查版本，執行後仍需按「開始更新.bat」。</li>
         <li>用原桌面捷徑和原帳號登入，確認庫存、交易及附件都看得到。</li>
-        <li>回到解壓後的資料夾，雙擊「<strong>檢查更新結果.bat</strong>」。打開「更新檢查結果.txt」，確認版本為 <strong>v0.22.1</strong>、程式核對成功、服務一致，再更新 POS。</li>
+        <li>回到解壓後的資料夾，雙擊「<strong>檢查更新結果.bat</strong>」。打開「更新檢查結果.txt」，確認版本為 <strong>v0.22.1</strong>、程式核對成功、服務一致。</li>
       </ol>
     </section>
     <section id="pos" class="card" aria-labelledby="pos-title">
@@ -117,9 +123,11 @@
         <span class="num">2</span>
         <div><h2 id="pos-title">更新 POS 測試版</h2><p class="version">0.4.2 → 0.4.3 TEST</p></div>
       </div>
+      <p class="scope">可先用現有菜單測試，不必等 ERP 更新。兩邊都更新後，再用測試環境核對關帳檔。</p>
       <div class="file">
         <div><b>保留 ZIP，不解壓縮</b><button hidden type="button" aria-label="複製 POS 檔名">複製檔名</button></div>
         <span>pos-test-0.4.3.zip</span>
+        <a class="download" href="https://drive.google.com/file/d/1nWLLeteAH3xE1PTb0HmzrmMoQgshfTkO/view" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下載 POS 0.4.3 TEST</a>
       </div>
       <ol>
         <li>確認收銀和廚房平板都已連線。處理完草稿、待同步與待查單，完成出餐及<strong>關帳</strong>，暫停兩台平板的操作。</li>
@@ -170,7 +178,7 @@
     </section>
     <aside>
       <h2>如果卡住了</h2>
-      <p>先停在原畫面，截圖傳給 Kris。請保留更新檔、檢查結果與備份，不要重裝、還原帳本或清除平板 Chrome 資料。</p>
+      <p>如果版本不同、無法下載或更新失敗，先停在原畫面，截圖傳給 Kris。請保留更新檔、檢查結果與備份，不要重裝、還原帳本或清除平板 Chrome 資料。</p>
     </aside>
   </main>
   <footer>
