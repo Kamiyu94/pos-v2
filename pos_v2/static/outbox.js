@@ -278,8 +278,14 @@ async function mark(row, code) {
 }
 async function acknowledge(row, result) {
   const p = row.body
-  if (
-    !result?.payment_id ||
+  // A placement acknowledgment clears only the corresponding deferred order.
+  // No receipt or collection sound until the shop verifies the deposit.
+  const mismatch = p.bank_pending
+    ? p.method !== 'bank' || result?.payment_state !== 'pending_bank' ||
+      result.payment_method !== 'bank' || result.order_id !== p.order_id ||
+      result.command_id !== p.command_id || result.shift_id !== p.shift_id ||
+      result.due_minor !== p.expected_minor || !!result.payment_id
+    : !result?.payment_id ||
     result.movement?.direction !== 'in' ||
     result.movement?.purpose !== 'sale' ||
     (p.method === 'cash' &&
@@ -291,7 +297,7 @@ async function acknowledge(row, result) {
     result.movement?.amount_minor !== p.expected_minor ||
     result.movement.account !== p.method ||
     result.movement.custody_shift_id !== p.shift_id
-  ) {
+  if (mismatch) {
     await mark(row, 'ACK_MISMATCH')
     return false
   }
@@ -317,7 +323,7 @@ export async function drain(actorId, api, { seq, approval } = {}) {
         await mark(row, e.code || 'INVALID_INPUT')
         continue
       }
-      if (await acknowledge(row, result)) sent.push(row.body.command_id)
+      if (await acknowledge(row, result)) sent.push(result.payment_state)
     }
     return sent
   }, 'sender')

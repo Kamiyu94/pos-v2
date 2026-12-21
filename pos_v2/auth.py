@@ -14,12 +14,14 @@ COOKIE = "__Host-pos-v2"
 
 
 class SensitiveAction(StrEnum):
+    TRANSFER = "resolve_transfer"
     REFUND = "approve_refund"
     DIFFERENCE = "resolve_difference"
     EXCEPTION = "exception_close"
     KITCHEN_FALLBACK = "kitchen_fallback"
     ACCOUNT = "manage_account"
     CLEAR_MENU = "clear_test_menu"
+    MENU_ORDER = "menu_order"
     MENU_VISIBILITY = "menu_visibility"
     INGREDIENT_POLICY = "ingredient_policy"
     DEVICE = "disable_device"

@@ -9,7 +9,8 @@ from uuid import UUID
 
 from .auth import current
 from .contracts import DomainError, canonical, parse_json
-from .db import connection, now, prepare_ingredient_policies
+from .db import connection, now, prepare_menu_visibility
+from .menu_order import sync_menu_order
 from .orders import sync_ingredient_policy
 
 
@@ -223,7 +224,7 @@ def apply_menu(path, token, raw: bytes):
                 raise DomainError("MENU_SOURCE_CHANGED")
             if doc["version"] <= old["version"]:
                 raise DomainError("MENU_STALE")
-        prepare_ingredient_policies(db)
+        prepare_menu_visibility(db)
         imported_at = now()
         settle_cutovers(db, imported_at)
         destination = db.execute("SELECT source_instance_id FROM store").fetchone()[0]
@@ -252,6 +253,7 @@ def apply_menu(path, token, raw: bytes):
                 )
         effective = catalog(db, include_hidden=True, at=imported_at)
         sync_ingredient_policy(db, actor["id"], effective.values(), at=imported_at)
+        sync_menu_order(db, actor["id"], imported_at, effective)
     return receipt
 
 
@@ -262,6 +264,7 @@ def settle_cutovers(db, through):
     ).fetchall():
         effective = catalog(db, include_hidden=True, at=starts)
         sync_ingredient_policy(db, actor, effective.values(), at=starts)
+        sync_menu_order(db, actor, starts, effective)
         db.execute("DELETE FROM menu_cutovers WHERE effective_at=?", (starts,))
 
 

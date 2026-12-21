@@ -259,23 +259,32 @@ p {
   font-size: 1.1rem;
 }
 .sizes {
+  container-type: inline-size;
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
 }
 .product {
-  flex: 1 1 78px;
+  /* Wrap whole buttons, never split a size from its price. */
+  flex: 1 1 auto;
+  max-width: 100%;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-evenly;
-  gap: 3px;
-  padding: 6px 4px;
+  justify-content: center;
+  white-space: nowrap;
+  gap: 4px;
+  padding: 6px 3px;
   background: #edf7f1;
   border-color: #c5ded0;
   color: var(--green);
   font-size: 1rem;
-  min-height: 52px;
+  font-size: clamp(14px, 8.5cqi, 1rem);
+  line-height: 1.3;
+  min-height: 54px;
+}
+.product span {
+  /* An unusually long ERP label can scroll while its price stays visible. */
+  overflow-x: auto;
 }
 .product:hover {
   background: #daefdf;
@@ -798,6 +807,24 @@ article small {
 .sound-row input { padding: 0; accent-color: var(--green) }
 .sound-box small { color: #52635d }
 .sound-box .clip[hidden] { display: none }
+.kitchen-link {
+  background: #fff0cd;
+  color: #774416;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-weight: 650;
+}
+.kitchen-link.connected {
+  background: #e0f2e8;
+  color: var(--green);
+}
+.bank-exception {
+  flex-basis: 100%;
+}
+.bank-exception button {
+  margin: 4px 6px 4px 0;
+}
+.bank-exception summary,
 .emergency summary {
   padding: 13px 10px;
   color: var(--muted);
@@ -876,4 +903,92 @@ article small {
 }
 .opening-summary + .denoms label {
   gap: 3px;
+}
+
+#menu-sort {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sort-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(44dvh, max(156px, 92dvh - 386px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.sort-list li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 6px;
+}
+.sort-list li + li {
+  border-top: 1px solid var(--line);
+}
+.sort-list b {
+  flex: 1;
+}
+.sort-list button,
+.sort-grip {
+  min-width: 46px;
+  min-height: 48px;
+  padding: 6px;
+  color: var(--green);
+}
+.sort-grip {
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: #edf3ed;
+  font-size: 1.2rem;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.sort-list .sorting {
+  background: var(--warm);
+}
+.sort-list .drop-before {
+  box-shadow: inset 0 4px var(--green);
+}
+.sort-list .drop-after {
+  box-shadow: inset 0 -4px var(--green);
+}
+@media (max-width: 430px) {
+  .sort-list li {
+    flex-wrap: wrap;
+  }
+  .sort-list b {
+    flex: 1 0 calc(100% - 52px);
+  }
+  .sort-list button:first-of-type {
+    margin-left: auto;
+  }
+}
+
+.exchange-grid {
+  display: grid;
+  grid-template-columns: auto auto repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 6px 12px;
+  text-align: center;
+}
+.exchange-grid input {
+  padding: 6px;
+  min-height: 44px;
+  text-align: center;
+}
+.exchange-grid input:disabled {
+  background: #f3f4f1;
+}
+#exchange-total {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  padding: 6px 0;
 }

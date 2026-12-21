@@ -11,9 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from . import archive, auth, realtime
 from . import reports as daily_reports
-from .catalog import apply_menu, catalog, change_visibility, settle_cutovers
+from .catalog import apply_menu, catalog, change_visibility, hidden_skus, settle_cutovers
 from .contracts import DomainError
 from .db import connection, now
+from .menu_order import reset_menu_order, save_menu_order
 from .orders import record_ingredient_policy, save_ingredient_policy
 from .shifts import Shift, require_synced
 
@@ -58,6 +59,12 @@ class MenuVisibility(Body):
     password: SecretStr = Field(min_length=1, max_length=256)
 
 
+class MenuOrder(Body):
+    menu_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sku_ids: list[Id] | None = Field(min_length=1)
+    password: SecretStr = Field(min_length=1, max_length=256)
+
+
 class IngredientPolicy(Body):
     menu_token: str = Field(pattern=r"^[0-9a-f]{64}$")
     allowed: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]]
@@ -77,7 +84,16 @@ class BankReconciliation(Command):
     password: SecretStr | None = None
 
 
+class CashExchange(Command):
+    count_id: Id
+    previous_id: Id | None = None
+    pending: int | None
+    outgoing: dict[Annotated[str, Field(pattern=r"^[1-9][0-9]{2,5}$")], int]
+    incoming: dict[Annotated[str, Field(pattern=r"^[1-9][0-9]{2,5}$")], int]
+
+
 class Closing(Counting):
+    exchange_id: Id | None = None
     bank_check_id: Id | None = None
     count_id: Id
     exception: bool = False
@@ -110,6 +126,9 @@ class Payment(Command):
     tendered_minor: Money | None = None
     bank_suffix: Suffix | None = None
     bank_observed: bool = False
+    bank_pending: bool = False
+    customer_suffix: Suffix | None = None
+    bank_received_minor: Money | None = None
     captured_at: str | None = Field(
         default=None, max_length=40, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$"
     )
@@ -125,6 +144,13 @@ class Review(Body):
 class Order(Command):
     order_id: Id
     revision: int = Field(ge=1)
+
+
+class ResolveTransfer(Order):
+    action: Literal["cash", "cancel"]
+    password: SecretStr = Field(min_length=1, max_length=256)
+    reason: str = Field(min_length=1, max_length=200)
+    tendered_minor: Money | None = None
 
 
 class Progress(Order):
@@ -164,6 +190,7 @@ class BankCheck(Body):
     shift_id: Id
     order_id: Id
     bank_suffix: Suffix
+    customer_suffix: Suffix | None = None
     amount_minor: Money
 
 
@@ -183,6 +210,7 @@ class Addon(Body):
 
 def router(path: Path, erp_trust=None, *, check_attempts):
     routes = APIRouter(prefix="/api")
+    kitchen = realtime.KitchenPresence()
 
     def token(req):
         return req.cookies.get(auth.COOKIE)
@@ -197,11 +225,18 @@ def router(path: Path, erp_trust=None, *, check_attempts):
             ):
                 raise DomainError("ACTION_INVALID")
             device = realtime.terminal(db, actor)
-        return Shift(path, token(req), device, body.shift_id)
+        return Shift(path, token(req), device, body.shift_id, kitchen=kitchen)
+
+    @routes.post("/kitchen/heartbeat")
+    def heartbeat(request: Request):
+        # Serialize a reconnect against an emergency completion in the same write lock.
+        with connection(path, write=True) as db:
+            kitchen.beat(db, token(request))
+            return {"cursor": realtime.cursor(db)}
 
     @routes.get("/state")
     def get_state(request: Request, response: Response):
-        snapshot = realtime.state(path, token(request))
+        snapshot = realtime.state(path, token(request), kitchen=kitchen)
         response.headers["X-POS-Time"] = now()
         return snapshot
 
@@ -231,6 +266,23 @@ def router(path: Path, erp_trust=None, *, check_attempts):
                 raise DomainError("MENU_SELECTION_STALE")
             change_visibility(db, actor_id, menu, body.sku_ids, body.hidden)
         return {"changed": len(body.sku_ids)}
+
+    @routes.post("/menu/order")
+    def menu_order(request: Request, body: MenuOrder):
+        with connection(path, write=True) as db:
+            actor_id = auth.require_owner(
+                db,
+                token(request),
+                auth.SensitiveAction.MENU_ORDER,
+                body.password.get_secret_value(),
+            )
+            instant = now()
+            settle_cutovers(db, instant)
+            menu = catalog(db, include_hidden=True, at=instant)
+            if body.menu_token != realtime.menu_token(db, menu):
+                raise DomainError("MENU_SELECTION_STALE")
+            save_menu_order(db, actor_id, instant, menu, hidden_skus(db), body.sku_ids)
+        return {"saved": True}
 
     @routes.post("/menu/ingredient-policy")
     def ingredient_policy(request: Request, body: IngredientPolicy):
@@ -272,6 +324,7 @@ def router(path: Path, erp_trust=None, *, check_attempts):
             )
             if not archived.rowcount:
                 raise DomainError("MENU_RESET_STALE")
+            reset_menu_order(db, actor_id, now())
             record_ingredient_policy(db, actor_id, {}, "menu_clear")
             db.execute("DELETE FROM menu_cutovers")
             db.execute("DELETE FROM menu_imports")
@@ -380,6 +433,17 @@ def router(path: Path, erp_trust=None, *, check_attempts):
             password=body.password.get_secret_value() if body.password else None,
         )
 
+    @routes.post("/shifts/exchange")
+    def exchange(request: Request, body: CashExchange):
+        return station(request, body).exchange(
+            body.command_id,
+            {int(k): v for k, v in body.outgoing.items()},
+            {int(k): v for k, v in body.incoming.items()},
+            count_id=body.count_id,
+            previous_id=body.previous_id,
+            pending=body.pending,
+        )
+
     @routes.post("/shifts/close")
     def close(request: Request, body: Closing):
         return station(request, body).close(
@@ -388,6 +452,7 @@ def router(path: Path, erp_trust=None, *, check_attempts):
             pending=body.pending,
             exception=body.exception,
             bank_check_id=body.bank_check_id,
+            exchange_id=body.exchange_id,
             password=body.password.get_secret_value() if body.password else None,
             count_id=body.count_id,
         )
@@ -399,22 +464,48 @@ def router(path: Path, erp_trust=None, *, check_attempts):
                 datetime.fromisoformat(body.captured_at)
             except ValueError as exc:
                 raise DomainError("INVALID_INPUT") from exc
+        proof = body.customer_suffix is not None or body.bank_received_minor is not None
         if body.method == "bank":
-            if not body.bank_observed or not body.bank_suffix or body.tendered_minor is not None:
+            if body.tendered_minor is not None:
                 raise DomainError("BANK_CONFIRMATION_REQUIRED")
-        elif body.tendered_minor is None or body.bank_suffix is not None or body.bank_observed:
+            if body.bank_pending:
+                if body.bank_observed or body.bank_suffix or proof:
+                    raise DomainError("BANK_MISMATCH")
+            elif not body.bank_observed or not body.bank_suffix:
+                raise DomainError("BANK_CONFIRMATION_REQUIRED")
+        elif (
+            body.tendered_minor is None
+            or body.bank_suffix is not None
+            or body.bank_observed
+            or body.bank_pending
+            or proof
+        ):
             raise DomainError("INVALID_SALE")
-        return shift.pay(
+        result = shift.pay(
             body.command_id,
             body.order_id,
             [line.model_dump(exclude_none=True) for line in body.lines],
             tendered_minor=body.tendered_minor,
             bank_suffix=body.bank_suffix,
+            bank_pending=body.bank_pending,
+            customer_suffix=body.customer_suffix,
+            bank_received_minor=body.bank_received_minor,
             expected_minor=body.expected_minor,
             captured_at=body.captured_at,
             ingredient_policy_version=body.ingredient_policy_version,
             **approval,
         )
+        if body.bank_pending:
+            order = result["order"]
+            return {
+                "shift_id": body.shift_id,
+                "command_id": body.command_id,
+                **{
+                    key: order[key]
+                    for key in ("order_id", "payment_state", "payment_method", "due_minor")
+                },
+            }
+        return result
 
     @routes.post("/payments")
     def pay(request: Request, body: Payment):
@@ -432,9 +523,23 @@ def router(path: Path, erp_trust=None, *, check_attempts):
             password=body.password.get_secret_value(),
         )
 
+    @routes.post("/payments/resolve")
+    def resolve(request: Request, body: ResolveTransfer):
+        return station(request, body).resolve_transfer(
+            body.command_id,
+            body.order_id,
+            body.revision,
+            body.action,
+            body.reason,
+            body.password.get_secret_value(),
+            body.tendered_minor,
+        )
+
     @routes.post("/payments/check")
     def check(request: Request, body: BankCheck):
-        return station(request, body).check_bank(body.order_id, body.bank_suffix, body.amount_minor)
+        return station(request, body).check_bank(
+            body.order_id, body.bank_suffix, body.amount_minor, customer_suffix=body.customer_suffix
+        )
 
     @routes.post("/progress")
     async def progress(request: Request, body: Progress):

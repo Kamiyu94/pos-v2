@@ -2,16 +2,19 @@
 
 import asyncio
 from contextlib import contextmanager
+from threading import Lock
+from time import monotonic, time
 from uuid import UUID, uuid5
 
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
+from . import transfers
 from .auth import current, token_hash
 from .catalog import SaleMenus, catalog, hidden_skus, recipe_labels, settle_cutovers
 from .contracts import DomainError, digest, parse_json
 from .db import connection, now
-from .ledger import read_events
+from .menu_order import display_menu
 from .orders import (
     addons,
     ingredient_options,
@@ -22,7 +25,48 @@ from .orders import (
     refund_label,
     unchecked,
 )
-from .shifts import _approval, _balance, bank_balance, business_day, last_closing, opening_token
+from .shifts import (
+    _approval,
+    _balance,
+    bank_balance,
+    business_day,
+    drawer,
+    exchanges,
+    last_closing,
+    opening_token,
+)
+
+
+class KitchenPresence:
+    """Single-process heartbeat. Never infer liveness from a saved login or client clock."""
+
+    def __init__(self):
+        self.seen = {}
+        self.lock = Lock()
+        self.started = False
+
+    def beat(self, db, token):
+        if current(db, token)["username"] != "worker":
+            raise DomainError("KITCHEN_REQUIRED")
+        with self.lock:
+            self.started = True
+            stamp = monotonic()
+            self.seen = {key: t for key, t in self.seen.items() if stamp - t < 12}
+            self.seen[token_hash(token)] = stamp
+
+    def status(self, db):
+        with self.lock:
+            stamp = monotonic()
+            for key, t in self.seen.items():
+                if (
+                    stamp - t < 12
+                    and db.execute(
+                        "SELECT 1 FROM sessions WHERE token_hash=? AND expires_at>?",
+                        (key, int(time())),
+                    ).fetchone()
+                ):
+                    return "online"
+            return "offline" if self.started else "unknown"
 
 
 def terminal(db, actor):
@@ -40,6 +84,7 @@ def menu_revision(db):
 
 def menu_edits(db):
     return db.execute("""SELECT
+        coalesce((SELECT max(seq) FROM menu_orders),0) +
         coalesce((SELECT max(seq) FROM menu_changes),0) +
         coalesce((SELECT max(seq) FROM ingredient_policies),0)""").fetchone()[0]
 
@@ -55,7 +100,7 @@ def cursor(db):
     row = db.execute(
         """SELECT coalesce(max(event_seq),0), ?,
         (SELECT coalesce(max(seq),0) FROM addons),
-        (SELECT count(*) FROM bank_checks), (SELECT count(*) FROM quarantined)
+        (SELECT coalesce(max(seq),0) FROM transfer_tickets) + (SELECT count(*) FROM bank_checks) + (SELECT count(*) FROM cash_exchanges), (SELECT count(*) FROM quarantined)
         FROM events""",
         (menu_revision(db) + menu_edits(db),),
     ).fetchone()
@@ -99,6 +144,10 @@ def _view(row, owner, unverified, sauces, menus, *, record):
         remake_reason=row["remedy"]["reason"] if row["remedy"] else None,
         refund_pending=bool(row["refund"]),
     )
+    if row.get("resolution"):
+        result["transfer_action"] = row["resolution"]["action"]
+    if not full and order["payment_method"] == "bank":
+        result["needs_check"] = row["id"] in unverified
     if not full and row["status"] not in ("handed", "cancelled", "ready"):
         states = {line["status"] for line in lines if not line["cancelled"]}
         if states:
@@ -108,9 +157,14 @@ def _view(row, owner, unverified, sauces, menus, *, record):
         result["remakes"] = row["remakes"]
     if owner:
         result["kitchen_ready_seq"] = row["kitchen_ready_seq"]
+        result["kitchen_ready_id"] = row.get("kitchen_ready_id")
+        if row.get("resolution"):
+            result["resolution"] = row["resolution"]
+        result["can_resolve"] = bool(row.get("local_ticket") and not row.get("resolution"))
     if full:
         result.update(
             method=order["payment_method"],
+            due_minor=order["due_minor"],
             received_minor=order["received_minor"],
             refunded_minor=row["delivered"],
             needs_check=row["id"] in unverified,
@@ -118,7 +172,7 @@ def _view(row, owner, unverified, sauces, menus, *, record):
         )
     if owner:
         result.update(
-            bank_suffix=row["payment"]["bank_suffix"],
+            bank_suffix=row.get("payment", {}).get("bank_suffix"),
             refund_id=row["refund"]["refund_id"] if row["refund"] else None,
         )
     return result
@@ -131,14 +185,14 @@ def _shift_orders(db, shift_id, history, owner, *, record=False):
             "SELECT item_id,sauce_id,name FROM ordered_sauces WHERE shift_id=?", (shift_id,)
         )
     }
-    unverified = {e["entity_id"] for e in unchecked(db, history)} if owner or record else set()
+    unverified = {e["entity_id"] for e in unchecked(db, history)}
     orders = []
     menus = SaleMenus(db) if not record else None
     for row in project(history).values():
         visible = _view(row, owner, unverified, sauces, menus, record=record)
         if owner or visible["lines"]:
             orders.append(visible)
-    return orders
+    return sorted(orders, key=lambda row: int(row["number"]))
 
 
 def today():
@@ -219,7 +273,7 @@ def _later_refunds(db, shift, orders, owner):
 
 
 def _record_shift(db, shift, number, owner, cashier):
-    events = read_events(db, shift["first_seq"] - 1, shift["last_seq"])
+    events = transfers.history(db, shift)
     # Both roles may reconcile complete sales here. Keep payment identifiers owner-only.
     orders = _shift_orders(db, shift["id"], events, owner, record=True)
     by_id = {o["id"]: o for o in orders}
@@ -320,7 +374,7 @@ def _menu_snapshot(path, token):
             return
 
 
-def state(path, token):
+def state(path, token, *, kitchen=None):
     with _menu_snapshot(path, token) as (db, actor, instant):
         owner = actor["username"] == "owner"
         menu = catalog(db, include_hidden=True, at=instant)
@@ -330,9 +384,8 @@ def state(path, token):
         shift = db.execute("SELECT * FROM shifts WHERE last_seq IS NULL").fetchone()
         sold = {r[0] for r in db.execute("SELECT sku_id FROM availability WHERE unavailable=1")}
         variants = []
-        for sku, p in menu.items():
-            if not p["sellable"]:
-                continue
+        for p in display_menu(db, menu):
+            sku = p["sku_id"]
             if sku in hidden and not owner:
                 continue
             item = {
@@ -368,6 +421,8 @@ def state(path, token):
             "counted": False,
         }
         if owner:
+            if kitchen is not None:
+                result["kitchen_status"] = kitchen.status(db)
             result["ingredient_policy_version"] = version
             result["removed_menu"] = removed
             result["menu_token"] = menu_token(db, menu)
@@ -391,7 +446,7 @@ def state(path, token):
                     "retained": parse_json(last["retained"]) if last else [],
                 }
         if shift:
-            history = read_events(db, shift["first_seq"] - 1)
+            history = transfers.history(db, shift)
             result["orders"] = _shift_orders(db, shift["id"], history, owner)
             result["counted"] = any(e["event_type"] == "cash_counted" for e in history)
             if owner:
@@ -402,7 +457,12 @@ def state(path, token):
                     ]
             if owner and result["counted"]:
                 count, _, expected, delta = _balance(history)
+                changes = exchanges(db, shift["id"])
+                available, last = drawer(count, changes)
                 result["balance"] = {
+                    "available": available,
+                    "exchange_id": last,
+                    "exchanges": changes,
                     "count": count,
                     "expected_minor": expected,
                     "difference_minor": delta,

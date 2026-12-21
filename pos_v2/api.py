@@ -13,9 +13,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from . import archive, auth
+from . import archive, auth, transfers
 from .contracts import DomainError
-from .db import connection, prepare_menu_visibility
+from .db import connection, prepare_cash_exchanges, prepare_menu_visibility
 from .routes import router
 
 
@@ -41,6 +41,8 @@ def create_app(path: Path, origin: str, *, erp_trust=None) -> FastAPI:
     with connection(path, write=True) as db:
         archive.prepare(db)
         prepare_menu_visibility(db)
+        prepare_cash_exchanges(db)
+        transfers.prepare(db)
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     attempts = deque()
 
@@ -64,9 +66,11 @@ def create_app(path: Path, origin: str, *, erp_trust=None) -> FastAPI:
                 "/api/login",
                 "/api/menu/clear",
                 "/api/menu/visibility",
+                "/api/menu/order",
                 "/api/menu/ingredient-policy",
                 "/api/refunds/approve",
                 "/api/payments/review",
+                "/api/payments/resolve",
                 "/api/shifts/approve",
                 "/api/shifts/bank",
                 "/api/shifts/close",
@@ -85,6 +89,9 @@ def create_app(path: Path, origin: str, *, erp_trust=None) -> FastAPI:
             "LOGIN_FAILED": 401,
             "LOGIN_REQUIRED": 401,
             "OWNER_REQUIRED": 403,
+            "KITCHEN_REQUIRED": 403,
+            "KITCHEN_ONLINE": 409,
+            "BANK_ALREADY_RESOLVED": 409,
             "OWNER_CONFIRMATION_FAILED": 403,
             "ORDER_CHANGED": 409,
             "IDEMPOTENCY_CONFLICT": 409,

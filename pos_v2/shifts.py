@@ -3,6 +3,7 @@
 import re
 from datetime import UTC, datetime, timedelta, timezone
 
+from . import transfers
 from .auth import SensitiveAction, current, require_owner
 from .catalog import catalog, historical_item, original_price_menu, settle_cutovers
 from .contracts import DomainError, canonical, digest, parse_json
@@ -15,8 +16,10 @@ from .orders import (
     payment_policy,
     prior_orders,
     project,
+    record_payment,
     snapshot,
     unchecked,
+    validate_bank,
 )
 
 
@@ -58,6 +61,22 @@ def _count(denominations, phase):
             {"denomination_minor": u, "count": n} for u, n in sorted(denominations.items())
         ],
     }
+
+
+def exchanges(db, shift_id):
+    return [
+        parse_json(r[0])
+        for r in db.execute(
+            "SELECT details FROM cash_exchanges WHERE shift_id=? ORDER BY seq", (shift_id,)
+        )
+    ]
+
+
+def drawer(count, changes):
+    # A subsequent physical recount supersedes the previous drawer composition.
+    if changes and changes[-1]["count_id"] == count["count_id"]:
+        return changes[-1]["after"], changes[-1]["exchange_id"]
+    return count["denominations"], None
 
 
 def _item(item, position):
@@ -130,7 +149,8 @@ class Shift(OrderActions):
     across each decision and its events. Never use session data as a sync report.
     """
 
-    def __init__(self, path, token, device_id, shift_id):
+    def __init__(self, path, token, device_id, shift_id, *, kitchen=None):
+        self.kitchen = kitchen
         self.path, self.token, self.device, self.id = path, token, device_id, shift_id
 
     def _run(
@@ -144,6 +164,7 @@ class Shift(OrderActions):
         confirmation=None,
         review_reason=None,
         captured_at=None,
+        verified_bank=False,
     ):
         with connection(self.path, write=True) as db:
             actor = current(db, self.token)
@@ -164,6 +185,16 @@ class Shift(OrderActions):
                 if prior["request_hash"] != digest(request):
                     raise DomainError("IDEMPOTENCY_CONFLICT")
                 return read_events(db, prior["first_seq"] - 1, prior["last_seq"])[-1]["payload"]
+            ticket = transfers.replay(db, command_id, request)
+            if ticket is not None:
+                return ticket
+            previous = db.execute(
+                "SELECT request_hash,details FROM cash_exchanges WHERE command_id=?", (command_id,)
+            ).fetchone()
+            if previous:
+                if previous["request_hash"] != digest(request):
+                    raise DomainError("IDEMPOTENCY_CONFLICT")
+                return parse_json(previous["details"])
             timestamp = now()
             shift = db.execute("SELECT * FROM shifts WHERE id=?", (self.id,)).fetchone()
             if operation == "open":
@@ -180,9 +211,11 @@ class Shift(OrderActions):
                 ):
                     raise DomainError("WRONG_CASHIER")
                 date = shift["business_date"]
-                history = read_events(db, shift["first_seq"] - 1)
+                history = transfers.history(db, shift)
                 counted = bool(_ids(history, "cash_counted"))
-                if counted != (operation in ("recount", "approve", "bank", "close", "exception")):
+                if counted != (
+                    operation in ("recount", "approve", "bank", "exchange", "close", "exception")
+                ):
                     raise DomainError("COUNT_LOCKED" if counted else "COUNT_REQUIRED")
             store = db.execute("SELECT * FROM store").fetchone()
             events = []
@@ -243,8 +276,42 @@ class Shift(OrderActions):
                     }
                 )
 
-            coverage = handler(db, history, emit, actor["id"], date)
+            result = handler(db, history, emit, actor["id"], date)
+            if operation == "exchange":
+                db.execute(
+                    "INSERT INTO cash_exchanges(command_id,request_hash,shift_id,details) VALUES (?,?,?,?)",
+                    (command_id, digest(request), self.id, canonical(result).decode()),
+                )
+                return result
+            if operation == "check_bank" and not events:
+                return
+            first = events[0]
+            oid = first["entity_id"]
+            if (
+                first["event_type"] == "order_placed"
+                and first["payload"]["order"]["payment_state"] == "pending_bank"
+            ):
+                return transfers.hold(db, command_id, request, events, result)
+            if operation in {
+                "accept",
+                "start",
+                "complete",
+                "complete_drinks",
+                "kitchen_fallback",
+                "check_bank",
+                "resolve_transfer",
+            } and transfers.staged(db, oid):
+                if first["event_type"] == "payment_confirmed":
+                    transfers.settle(db, oid)
+                else:
+                    return transfers.hold(db, command_id, request, events, None)
             recorded = append(db, command_id, events, request=request)
+            if operation == "check_bank" or verified_bank:
+                paid = recorded[-1]
+                db.execute(
+                    "INSERT INTO bank_checks VALUES (?,?,?,?)",
+                    (paid["payload"]["payment_id"], paid["event_id"], actor["id"], timestamp),
+                )
             if operation == "open":
                 db.execute(
                     "INSERT INTO shifts(id,cashier_id,business_date,first_seq) VALUES (?,?,?,?)",
@@ -255,7 +322,7 @@ class Shift(OrderActions):
                     "UPDATE shifts SET last_seq=?,coverage=?,retained=? WHERE id=?",
                     (
                         recorded[-1]["event_seq"],
-                        canonical(coverage).decode(),
+                        canonical(result).decode(),
                         canonical(args[0]).decode(),
                         self.id,
                     ),
@@ -292,6 +359,9 @@ class Shift(OrderActions):
         *,
         tendered_minor=None,
         bank_suffix=None,
+        bank_pending=False,
+        customer_suffix=None,
+        bank_received_minor=None,
         expected_minor=None,
         review_reason=None,
         password=None,
@@ -299,19 +369,22 @@ class Shift(OrderActions):
         ingredient_policy_version=None,
         confirm_original_price=False,
     ):
-        """Record placement and confirmed payment together, or neither."""
+        """A deferred transfer places the order without posting a bank receipt."""
+        verified = customer_suffix is not None or bank_received_minor is not None
 
         def run(db, history, emit, actor, date):
-            bank = bank_suffix is not None
-            if bank and (
+            bank = bank_pending or bank_suffix is not None
+            if bank_pending and (verified or bank_suffix is not None or tendered_minor is not None):
+                raise DomainError("BANK_MISMATCH")
+            if bank_suffix is not None and (
                 tendered_minor is not None or not re.fullmatch(r"[0-9]{4,5}", bank_suffix)
             ):
                 raise DomainError("BANK_MISMATCH")
             if not skus or (not bank and (type(tendered_minor) is not int or tendered_minor % 100)):
                 raise DomainError("INVALID_SALE")
             if db.execute(
-                "SELECT 1 FROM events WHERE entity_id=? AND event_type='order_placed'", (order_id,)
-            ).fetchone():
+                "SELECT 1 FROM events WHERE entity_id=?", (order_id,)
+            ).fetchone() or transfers.staged(db, order_id):
                 raise DomainError("ORDER_ALREADY_PAID")
             instant = now()
             settle_cutovers(db, instant)
@@ -382,21 +455,20 @@ class Shift(OrderActions):
             total = sum(i["due_minor"] for i in items)
             if expected_minor is not None and total != expected_minor:
                 raise DomainError("MENU_CHANGED")
+            if verified:
+                validate_bank(customer_suffix, bank_suffix, bank_received_minor, total)
             if not bank and tendered_minor < total:
                 raise DomainError("INSUFFICIENT_CASH")
+            policy = None
             if extra:
-                # Local audit link, committed atomically with the command. No ERP schema change.
-                db.execute(
-                    """INSERT INTO ingredient_payment_policies
-                    (command_id,policy_seq,inferred,client_policy_seq,price_reviewed) VALUES (?,?,?,?,?)""",
-                    (
-                        command_id,
-                        policy_seq,
-                        int(ingredient_policy_version is None),
-                        ingredient_policy_version,
-                        int(price_reviewed),
-                    ),
-                )
+                policy = [
+                    policy_seq,
+                    int(ingredient_policy_version is None),
+                    ingredient_policy_version,
+                    int(price_reviewed),
+                ]
+                if not bank_pending:
+                    transfers.record_grant(db, command_id, policy)
             order = {
                 "order_id": order_id,
                 "business_date": date,
@@ -405,9 +477,9 @@ class Shift(OrderActions):
                 "state": "placed",
                 "revision": 1,
                 "payment_method": "bank" if bank else "cash",
-                "payment_state": "confirmed",
+                "payment_state": "pending_bank" if bank_pending else "confirmed",
                 "gross_minor": total,
-                "received_minor": total,
+                "received_minor": 0 if bank_pending else total,
                 "discount_minor": 0,
                 "due_minor": total,
                 "campaign_version_id": None,
@@ -419,30 +491,17 @@ class Shift(OrderActions):
             emit(
                 "order_placed", {"quote_id": uid(), "order": order}, entity=order_id, revenue=total
             )
-            emit(
-                "payment_confirmed",
-                {
-                    "order_id": order_id,
-                    "payment_id": uid(),
-                    "movement": {
-                        "account": "bank" if bank else "cash",
-                        "direction": "in",
-                        "amount_minor": total,
-                        "custody_shift_id": self.id,
-                        "purpose": "sale",
-                    },
-                    "tendered_minor": tendered_minor,
-                    "change_minor": None if bank else tendered_minor - total,
-                    "bank_suffix": bank_suffix,
-                    "bank_observed_at": now() if bank else None,
-                    "payment_state": "confirmed",
-                },
-                entity=order_id,
-                cash=0 if bank else total,
-                bank=total if bank else 0,
-            )
+            if bank_pending:
+                return policy
+            record_payment(emit, self.id, order_id, total, cash=tendered_minor, suffix=bank_suffix)
 
         args = [order_id, skus, tendered_minor, bank_suffix, expected_minor]
+        if bank_pending:
+            args.append({"bank_pending": True})
+        if verified:
+            args.append(
+                {"customer_suffix": customer_suffix, "bank_received_minor": bank_received_minor}
+            )
         if captured_at is not None:
             args.append(captured_at)
         if ingredient_policy_version is not None:
@@ -456,6 +515,7 @@ class Shift(OrderActions):
             review_reason=review_reason,
             confirmation=SensitiveAction.OFFLINE if review_reason else None,
             captured_at=captured_at,
+            verified_bank=verified,
         )
 
     def count(self, command_id, denominations, *, pending):
@@ -577,6 +637,53 @@ class Shift(OrderActions):
             confirmation=SensitiveAction.DIFFERENCE if password else None,
         )
 
+    def exchange(self, command_id, outgoing, incoming, *, count_id, previous_id, pending):
+        give = _count(outgoing, "closing")
+        take = _count(incoming, "closing")
+
+        def run(db, history, emit, actor, date):
+            require_synced(db, pending)
+            count = _balance(history)[0]
+            if count_id != count["count_id"]:
+                raise DomainError("COUNT_CHANGED")
+            before, last = drawer(count, exchanges(db, self.id))
+            if previous_id != last:
+                raise DomainError("EXCHANGE_CHANGED")
+            if (
+                not give["total_minor"]
+                or give["total_minor"] != take["total_minor"]
+                or any(incoming.get(u) and n for u, n in outgoing.items())
+            ):
+                raise DomainError("EXCHANGE_INVALID")
+            available = {d["denomination_minor"]: d["count"] for d in before}
+            if any(n > available.get(u, 0) for u, n in outgoing.items()):
+                raise DomainError("EXCHANGE_UNAVAILABLE")
+            for u, n in outgoing.items():
+                available[u] = available.get(u, 0) - n
+            for u, n in incoming.items():
+                available[u] = available.get(u, 0) + n
+            after = _count(available, "closing")
+            if after["total_minor"] != count["total_minor"]:
+                raise DomainError("EXCHANGE_INVALID")
+            return {
+                "exchange_id": command_id,
+                "previous_id": last,
+                "count_id": count_id,
+                "actor_id": actor,
+                "at": now(),
+                "outgoing": give["denominations"],
+                "incoming": take["denominations"],
+                "amount_minor": give["total_minor"],
+                "after": after["denominations"],
+            }
+
+        return self._run(
+            command_id,
+            "exchange",
+            [count_id, previous_id, give["denominations"], take["denominations"], pending],
+            run,
+        )
+
     def close(
         self,
         command_id,
@@ -587,6 +694,7 @@ class Shift(OrderActions):
         password=None,
         count_id=None,
         bank_check_id=None,
+        exchange_id=None,
     ):
         retained = _count(retain, "closing")
 
@@ -596,7 +704,10 @@ class Shift(OrderActions):
             if count_id is not None and count["count_id"] != count_id:
                 raise DomainError("COUNT_CHANGED")
             actual = count["total_minor"]
-            available = {r["denomination_minor"]: r["count"] for r in count["denominations"]}
+            denominations, last = drawer(count, exchanges(db, self.id))
+            if exchange_id != last:
+                raise DomainError("EXCHANGE_CHANGED")
+            available = {r["denomination_minor"]: r["count"] for r in denominations}
             if any(n > available.get(unit, 0) for unit, n in retain.items()):
                 raise DomainError("RETENTION_INVALID")
             exceptions = []
@@ -675,7 +786,8 @@ class Shift(OrderActions):
             command_id,
             "exception" if exception else "close",
             [retained["denominations"], pending, count_id]
-            + ([bank_check_id] if bank_check_id else []),
+            + ([bank_check_id] if bank_check_id else [])
+            + ([{"exchange_id": exchange_id}] if exchange_id else []),
             run,
             password=password,
             confirmation=SensitiveAction.EXCEPTION if exception else None,

@@ -209,6 +209,7 @@ def remake_scenario(c, k, folder):
 
 
 def open_emergency(page):
+    page.locator(".emergency summary").first.wait_for(timeout=22000)
     if not page.locator(".emergency[open]").count():
         page.locator(".emergency summary").first.click()
 
@@ -417,18 +418,20 @@ def offset_closing(c, folder):
     c.locator(".product").first.click()
     button(c, "收款").click()
     c.locator("select[name=method]").select_option("bank")
+    c.locator("[name=bank_mode]").select_option("now")
+    c.locator("[name=customer_suffix]").fill("01234")
     c.locator("input[name=suffix]").fill("01234")
+    c.locator("input[name=amount]").fill("65")
     c.locator("input[name=observed]").check()
     button(c, "確認收款").click()
     button(c, "出餐進度").click()
-    button(c, "核對轉帳").click()
-    c.locator("input[name=suffix]").fill("01234")
-    c.locator("input[name=amount]").fill("65")
-    button(c, "確認相符").click()
+    c.get_by_text("轉帳已核對 · 01234").wait_for()
+    assert not button(c, "核對轉帳").count()
     open_emergency(c)
     button(c, "廚房離線代完成").tap()
     c.locator("input[name=reason]").fill("平板斷線")
     enter_password(c, "test-owner-password")
+    c.locator("[name=kitchen_confirmed]").check()
     button(c, "確認代完成").tap()
     button(c, "確認出餐").tap()
     button(c, "關帳").tap()
@@ -478,6 +481,391 @@ def offset_closing(c, folder):
     assert c.locator(".daily-report").evaluate("el => el.scrollWidth <= el.clientWidth")
     c.screenshot(path=folder / "bank-report.png", full_page=True)
     print("PASS equal opposite discrepancies require both approvals and exception close")
+
+
+def check_menu_layout(page, folder):
+    for width, height in [(768, 1024), (800, 1200), (1024, 768), (390, 844)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.evaluate("""async () => {
+            window.scrollTo(0, 0)
+            await document.fonts.ready
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        }""")
+        assert page.locator("header").count() == 1
+        assert page.evaluate("!document.elementFromPoint(12, innerHeight - 12).closest('header')")
+        buttons = page.locator(".product")
+        assert buttons.count() > 1
+        assert buttons.evaluate_all("""buttons => buttons.every(button => {
+            const label = button.querySelector('span').getBoundingClientRect()
+            const price = button.querySelector('strong').getBoundingClientRect()
+            const bounds = button.getBoundingClientRect()
+            const text = button.querySelector('span')
+            return Math.abs(label.top - price.top) < 1 && label.right < price.left &&
+                label.left >= bounds.left && price.right <= bounds.right &&
+                text.scrollWidth <= text.clientWidth && bounds.height >= 48 &&
+                button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight
+        })"""), width
+        prices = page.locator(".dish").filter(has_text="四喜麵線").locator(".product strong")
+        assert prices.all_text_contents() == ["$100", "$110"]
+        small, large = prices.evaluate_all("els => els.map(el => el.getBoundingClientRect().y)")
+        page.screenshot(path=folder / f"menu-prices-{width}.png")
+        assert abs(small - large) < 1, (width, small, large)
+    print("PASS single-line size and price, including $100 and $110 on tablets and phone")
+
+
+def transfer_and_exchange(browser, url, folder):
+    import json
+
+    errors = []
+
+    def login(role):
+        p = browser.new_page(
+            ignore_https_errors=True, has_touch=True, viewport={"width": 800, "height": 1150}
+        )
+        p.on("pageerror", lambda err: errors.append(str(err)))
+        p.set_default_timeout(8000)
+        p.goto(url)
+        p.locator("[name=username]").select_option(role)
+        enter_password(p, "test-" + role + "-password")
+        button(p, "登入").tap()
+        p.get_by_text("即時連線", exact=False).wait_for()
+        return p
+
+    c, k = login("owner"), login("worker")
+    doc = json.loads(menu())
+    doc["data"]["products"][0]["variants"][0]["price"] = "155"
+    doc["content_hash"] = digest(doc["data"])
+    button(c, "菜單").tap()
+    button(c, "匯入 ERP 菜單").tap()
+    c.locator("input[type=file]").set_input_files(
+        {"name": "test.json", "mimeType": "application/json", "buffer": canonical(doc)}
+    )
+    with c.expect_download():
+        button(c, "套用菜單").tap()
+    button(c, "點餐").tap()
+
+    def count(hundreds):
+        for n, qty in [(1000, 1), (500, 9), (100, hundreds), (50, 1), (10, 4)]:
+            c.locator(f'[name="{n}"]').fill(str(qty))
+        button(c, "確認送出").tap()
+
+    button(c, "輸入開班現金").tap()
+    count(4)
+    for early in [True, False]:
+        button(c, "點餐").tap()
+        button(c, "大腸麵線 小碗 $155").tap()
+        button(c, "收款").tap()
+        c.locator("[name=method]").select_option("bank")
+        assert not c.locator("[name=suffix]").count()
+        button(c, "先送製作").tap()
+        button(c, "出餐進度").tap()
+        k.get_by_text("轉帳待核對", exact=True).wait_for()
+        button(k, "接單").tap()
+        button(k, "開始製作").tap()
+        if early:
+            button(c, "核對轉帳").tap()
+        else:
+            button(k, "全部完成").tap()
+            button(c, "確認出餐").tap()
+            button(c, "返回").tap()
+            c.get_by_text("餐點已好 · 待核對", exact=True).wait_for()
+            assert not button(c, "可出餐 1").count()
+            c.screenshot(path=folder / "r1-blocked.png")
+            button(c, "確認出餐").tap()
+        c.locator("[name=customer_suffix]").fill("00123")
+        c.locator("[name=suffix]").fill("00124")
+        c.locator("[name=amount]").fill("155")
+        c.locator("[name=observed]").check()
+        button(c, "確認相符").tap()
+        mismatch = c.locator("#form > .error").filter(has_text="轉帳金額或末碼不符")
+        mismatch.wait_for()
+        c.locator("[name=suffix]").fill("00123")
+        c.locator("[name=amount]").fill("158")
+        button(c, "確認相符").tap()
+        mismatch.wait_for()
+        c.screenshot(path=folder / "r1-mismatch.png")
+        c.locator("[name=amount]").fill("155")
+        button(c, "確認相符").tap()
+        k.get_by_text("轉帳已核對", exact=True).wait_for()
+        if early:
+            k.screenshot(path=folder / "r1-kitchen.png")
+            button(k, "全部完成").tap()
+        button(c, "可出餐 1").wait_for()
+        assert not button(c, "核對轉帳").count()
+        button(c, "確認出餐").tap()
+        c.get_by_text("沒有待處理的訂單").wait_for()
+    print("PASS R1 deferred $155, check before/after ready, mismatch, handover guard, kitchen sync")
+    button(c, "關帳").tap()
+    button(c, "開始盤點").tap()
+    count(3)
+    button(c, "重新覆點（限一次）").tap()
+    count(4)
+    button(c, "等額換鈔").tap()
+    assert button(c, "登記換鈔").is_disabled()
+    c.locator('[name="out-1000"]').fill("1")
+    c.locator('[name="in-100"]').fill("9")
+    assert button(c, "登記換鈔").is_disabled()
+    c.locator('[name="in-100"]').fill("10")
+    c.locator('[name="exchanged"]').check()
+    c.screenshot(path=folder / "r2-exchange.png")
+    button(c, "登記換鈔").tap()
+    c.get_by_text("店主等額換鈔", exact=False).wait_for()
+    c.reload()
+    button(c, "關帳").tap()
+    c.get_by_text("店主等額換鈔", exact=False).wait_for()
+    button(c, "輸入銀行實際入帳金額").tap()
+    c.locator("[name=actual]").fill("310")
+    button(c, "確認入帳相符").tap()
+    button(c, "正常關帳").tap()
+    assert c.locator('[name="1000"]').is_disabled()
+    assert c.locator('[name="100"]').get_attribute("max") == "14"
+    c.locator('[name="500"]').fill("10")
+    button(c, "確認關帳").tap()
+    assert c.locator("dialog").is_visible()
+    c.locator('[name="500"]').fill("9")
+    c.locator('[name="100"]').fill("5")
+    assert "保留零用金 $5,000" in c.locator("#subtotal").inner_text()
+    assert "總應取出金額 $990" in c.locator("#subtotal").inner_text()
+    c.screenshot(path=folder / "r2-withdraw.png")
+    button(c, "確認關帳").tap()
+    button(c, "輸入開班現金").wait_for()
+    button(c, "報表").tap()
+    c.locator(".shift-report > summary").first.tap()
+    c.get_by_text("店主等額換鈔", exact=False).wait_for()
+    assert "換後數量" in c.locator(".withdrawals").inner_text()
+    c.screenshot(path=folder / "r2-report.png", full_page=True)
+    button(c, "點餐").tap()
+    button(c, "輸入開班現金").tap()
+    assert c.locator('[name="500"]').input_value() == "9"
+    assert c.locator('[name="100"]').input_value() == "5"
+    c.locator("#handoff-confirm").check()
+    button(c, "確認送出").tap()
+    for cancel in (False, True):
+        button(c, "點餐").tap()
+        button(c, "大腸麵線 小碗 $155").tap()
+        button(c, "收款").tap()
+        c.locator("[name=method]").select_option("bank")
+        button(c, "先送製作").tap()
+        button(c, "出餐進度").tap()
+        k.get_by_text("轉帳待核對", exact=True).wait_for()
+        c.get_by_text("廚房連線中", exact=True).wait_for()
+        assert not c.locator(".emergency").count()
+        if not cancel:
+            c.screenshot(path=folder / "kitchen-online.png")
+        button(k, "接單").tap()
+        button(k, "開始製作").tap()
+        c.locator(".ticket .status").filter(has_text="製作中").wait_for()
+        c.get_by_text("未入帳處理", exact=True).tap()
+        button(c, "取消未入帳訂單" if cancel else "改付現金").tap()
+        if not cancel:
+            c.locator("[name=cash]").fill("150")
+            c.get_by_text("尚差 $5", exact=True).wait_for()
+            c.locator("[name=cash]").fill("200")
+            c.get_by_text("找零 $45", exact=True).wait_for()
+        c.locator("[name=reason]").fill("轉帳失敗，顧客離開" if cancel else "轉帳失敗，當場收現")
+        c.locator("[name=verified]").check()
+        c.screenshot(path=folder / ("transfer-cancel.png" if cancel else "transfer-cash.png"))
+        enter_password(c, "test-owner-password")
+        button(c, "確認撤單" if cancel else "確認收現").tap()
+        if not cancel:
+            c.get_by_text("轉帳改付現金 · 已收款", exact=True).wait_for()
+            button(k, "全部完成").tap()
+            button(c, "確認出餐").tap()
+        c.get_by_text("沒有待處理的訂單").wait_for()
+        k.get_by_text("沒有待處理的訂單").wait_for()
+    button(c, "出餐記錄").tap()
+    c.get_by_text("未入帳撤單 · 未收款、未退款", exact=True).wait_for()
+    c.screenshot(path=folder / "transfer-history.png")
+    button(c, "關帳").tap()
+    c.get_by_text("銀行轉帳 0 筆", exact=False).wait_for()
+    button(c, "開始盤點").tap()
+    for unit, qty in [(500, 9), (100, 6), (50, 1), (5, 1)]:
+        c.locator(f'[name="{unit}"]').fill(str(qty))
+    button(c, "確認送出").tap()
+    button(c, "正常關帳").tap()
+    button(c, "確認關帳").tap()
+    button(c, "輸入開班現金").wait_for()
+    button(c, "報表").tap()
+    shift = c.locator(".shift-report").first
+    shift.locator(":scope > summary").tap()
+    assert "現金淨收 $155" in shift.inner_text() and "轉帳總額 $0" in shift.inner_text()
+    assert "轉帳失敗，顧客離開" in shift.inner_text() and "轉帳失敗，當場收現" in shift.inner_text()
+    print(
+        "PASS bank exceptions: $155 cash, $45 change, cancellation, no bank/refund, live kitchen, audit and close"
+    )
+    assert not errors, errors
+    c.close()
+    k.close()
+    print(
+        "PASS R2 recount $5990, unequal rejected, exchange survives reload, $5000 retained, $990 removed, audit and handoff"
+    )
+
+
+def sort_menu(browser, url, folder):
+    import json
+
+    ctx = browser.new_context(
+        ignore_https_errors=True, has_touch=True, viewport={"width": 1024, "height": 768}
+    )
+    c = ctx.new_page()
+    c.set_default_timeout(8000)
+    errors = []
+    c.on("pageerror", lambda error: errors.append(str(error)))
+    c.goto(url)
+    enter_password(c, "test-owner-password")
+    button(c, "登入").tap()
+    button(c, "菜單").tap()
+    doc = json.loads(menu())
+
+    def upload():
+        button(c, "匯入 ERP 菜單").tap()
+        c.locator("input[type=file]").set_input_files(
+            {"name": "demo.json", "mimeType": "application/json", "buffer": canonical(doc)}
+        )
+        with c.expect_download():
+            button(c, "套用菜單").tap()
+        c.locator("dialog").wait_for(state="hidden")
+
+    def edit():
+        button(c, "管理菜單").tap()
+        button(c, "自訂排序").tap()
+
+    def grip(i):
+        box = c.locator(".sort-grip").nth(i).bounding_box()
+        assert box["width"] >= 44 and box["height"] >= 44
+        return {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}
+
+    def drag():
+        c.mouse.move(**grip(0))
+        c.mouse.down()
+        c.mouse.move(**grip(1), steps=8)
+        c.mouse.up()
+
+    upload()
+    edit()
+    names = c.locator(".sort-list b")
+    assert not c.locator("#owner-password").evaluate("el => el === document.activeElement")
+    button(c, "下移麵線").tap()
+    assert names.first.inner_text() == "羹湯"
+    button(c, "取消排序").tap()
+    button(c, "自訂排序").tap()
+    assert names.first.inner_text() == "麵線"
+    session = ctx.new_cdp_session(c)
+    for event, points in [("touchStart", [grip(0)]), ("touchMove", [grip(1)]), ("touchEnd", [])]:
+        session.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
+    assert names.all_text_contents()[:2] == ["羹湯", "麵線"]
+    c.screenshot(path=folder / "sort-categories.png")
+    button(c, "麵線的商品順序").tap()
+    drag()
+    assert names.all_text_contents()[:2] == ["蚵仔麵線", "大腸麵線"]
+    c.screenshot(path=folder / "sort-products.png")
+    button(c, "大腸麵線的規格順序").tap()
+    drag()
+    assert names.all_text_contents() == ["大碗", "小碗"]
+    c.screenshot(path=folder / "sort-sizes.png")
+    enter_password(c, "test-owner-password")
+    button(c, "儲存排序").tap()
+    button(c, "完成").tap()
+    product = doc["data"]["products"][0]
+    product.update(name="四喜麵線", version_id=uid(), revision=2)
+    combo, soup = (
+        next(p for p in doc["data"]["products"] if p["name"] == name)
+        for name in ("綜合麵線", "肉羹湯")
+    )
+    combo.update(version_id=uid(), revision=2)
+    combo["variants"][0].update(name="小碗", price="85")
+    soup.update(name="純羹湯", version_id=uid(), revision=2)
+    soup["variants"].insert(0, dict(soup["variants"][0], id=uid(), name="大碗", price="65"))
+    for i in range(10):
+        category = {"name": f"加購區 {i}", "id": uid(), "active": True}
+        doc["data"]["categories"].append(category)
+        drink = doc["data"]["products"][-1]
+        doc["data"]["products"].append(
+            dict(
+                drink,
+                id=uid(),
+                category_id=category["id"],
+                version_id=uid(),
+                variants=[dict(drink["variants"][0], id=uid())],
+            )
+        )
+    product["variants"][0]["price"] = "100"
+    product["variants"][1]["price"] = "110"
+    doc.update(version=2, batch_id=uid(), content_hash=digest(doc["data"]))
+    upload()
+    button(c, "點餐").tap()
+    button(c, "輸入開班現金").tap()
+    c.locator('[name="100"]').fill("1")
+    button(c, "確認送出").tap()
+    button(c, "四喜麵線 大碗 $110").wait_for()
+    c.wait_for_function("!!navigator.serviceWorker.controller")
+    ctx.set_offline(True)
+    c.reload()
+    c.locator("#sync").filter(has_text="僅收現金").wait_for()
+    assert c.locator(".dish b").all_text_contents()[:3] == ["純羹湯", "蚵仔麵線", "四喜麵線"]
+    assert c.locator(".dish").nth(2).locator(".product span").all_text_contents() == [
+        "大碗",
+        "小碗",
+    ]
+    ctx.set_offline(False)
+    c.get_by_text("即時連線", exact=False).wait_for()
+    button(c, "菜單").tap()
+    edit()
+    bounds = c.locator(".sort-list").bounding_box()
+    c.mouse.move(**grip(0))
+    c.mouse.down()
+    c.mouse.move(grip(0)["x"], bounds["y"] + bounds["height"] - 2)
+    c.wait_for_function("document.querySelector('.sort-list li:last-child.drop-after')")
+    c.mouse.up()
+    assert names.last.inner_text() == "羹湯"
+    button(c, "取消排序").tap()
+    button(c, "自訂排序").tap()
+    button(c, "恢復預設排序").tap()
+    button(c, "繼續編輯").tap()
+    assert names.first.inner_text() == "羹湯"
+    button(c, "恢復預設排序").tap()
+    enter_password(c, "test-owner-password")
+    button(c, "確認恢復預設").tap()
+    button(c, "完成").tap()
+    button(c, "點餐").tap()
+    assert c.locator(".dish b").first.inner_text() == "四喜麵線"
+    assert c.locator(".product span").first.inner_text() == "小碗"
+    # Reproduce the shop's target layout without changing the default ERP order.
+    button(c, "菜單").tap()
+    edit()
+    button(c, "麵線的商品順序").tap()
+    for _ in range(3):
+        button(c, "上移清麵線").tap()
+    for _ in range(2):
+        button(c, "下移四喜麵線").tap()
+    button(c, "‹ 返回分類").tap()
+    button(c, "羹湯的商品順序").tap()
+    button(c, "純羹湯的規格順序").tap()
+    button(c, "上移小碗").tap()
+    enter_password(c, "test-owner-password")
+    button(c, "儲存排序").tap()
+    button(c, "完成").tap()
+    button(c, "點餐").tap()
+    assert c.locator(".dish b").all_text_contents()[:4] == [
+        "清麵線",
+        "蚵仔麵線",
+        "綜合麵線",
+        "四喜麵線",
+    ]
+    assert c.locator(".dish").evaluate_all(
+        "cards => cards.slice(0,4).map(c => c.querySelector('.product strong').textContent)"
+    ) == ["$45", "$75", "$85", "$100"]
+    sizes = c.locator(".dish").filter(has_text="純羹湯").locator(".product span")
+    assert sizes.all_text_contents() == ["小碗", "大碗"]
+    print("PASS R3 custom order by small bowl price and soup sizes, small left, large right")
+    check_menu_layout(c, folder)
+    button(c, "四喜麵線 小碗 $100").tap()
+    button(c, "四喜麵線 大碗 $110").tap()
+    c.get_by_text("本次點餐 · 2 份", exact=True).wait_for()
+    c.locator(".cart").get_by_text("$210", exact=True).wait_for()
+    assert not errors, errors
+    ctx.close()
+    print("PASS menu touch/mouse sort, cancel, ERP reimport, offline reload and reset")
 
 
 def scenario(browser, url, folder):
@@ -674,9 +1062,7 @@ def scenario(browser, url, folder):
         c.locator(".product").first.click()
         button(c, "收款").click()
         c.locator("select[name=method]").select_option("bank")
-        c.locator("input[name=suffix]").fill("01234")
-        c.locator("input[name=observed]").check()
-        button(c, "確認收款").click()
+        button(c, "先送製作").click()
         button(c, "出餐進度").click()
         assert not button(c, "飲品完成").count()
         open_emergency(c)
@@ -687,14 +1073,31 @@ def scenario(browser, url, folder):
         assert not button(c, "確認出餐").count()
         open_emergency(c)
         button(c, "廚房離線代完成").click()
+        k.context.set_offline(False)
+        c.get_by_text("廚房連線中", exact=True).wait_for(timeout=16000)
+        c.locator("dialog").wait_for(state="hidden")
+        assert not button(c, "確認出餐").count() and not c.locator(".emergency").count()
+        c.screenshot(path=folder / "kitchen-reconnected.png")
+        print("PASS kitchen reconnect closes emergency dialog, no completion")
+        k.context.set_offline(True)
+        open_emergency(c)
+        button(c, "廚房離線代完成").click()
         c.locator("input[name=reason]").fill("平板斷線")
         enter_password(c, "test-owner-password")
+        c.locator("[name=kitchen_confirmed]").check()
         button(c, "確認代完成").click()
         button(c, "確認出餐").click()
-        c.locator(".ticket.handed").get_by_role("button", name="核對轉帳", exact=True).click()
+        c.get_by_text("核對轉帳 · #002").wait_for()
+        button(c, "返回").click()
+        assert not c.locator(".ticket.handed").count()
+        button(c, "核對轉帳").click()
+        c.locator("[name=customer_suffix]").fill("01234")
         c.locator("input[name=suffix]").fill("01234")
         c.locator("input[name=amount]").fill("65")
+        c.locator("input[name=observed]").check()
         button(c, "確認相符").click()
+        button(c, "可出餐 1").wait_for()
+        button(c, "確認出餐").click()
         k.context.set_offline(False)
         # No navigation or reload: SSE reconnect or fallback polling must catch up.
         button(k, "出餐記錄").click()
@@ -1218,6 +1621,8 @@ def main(run=scenario, wrap=lambda app: app, *, factory=create_app):
 
 
 if __name__ == "__main__":
+    main(transfer_and_exchange)
+    main(sort_menu)
     main(peak)
     main(preferences)
     main()

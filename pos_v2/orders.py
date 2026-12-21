@@ -1,11 +1,12 @@
 """Order projections use original sale lines. Preparation never rewrites an ERP snapshot."""
 
 import json
+import re
 
+from . import transfers
 from .auth import SensitiveAction, current
 from .contracts import DomainError, canonical, digest, parse_json
 from .db import connection, now, uid
-from .ledger import read_events
 
 
 def addons(db, *, include_inactive=False):
@@ -167,6 +168,17 @@ def preparation_status(states):
     return "accepted" if "accepted" in states else "queued"
 
 
+def resolution(event, action, tendered=None, change=None):
+    return {
+        "action": action,
+        "at": event["occurred_at"],
+        "actor_id": event["authorized_by_id"],
+        "reason": event["correction_reason"],
+        "tendered_minor": tendered,
+        "change_minor": change,
+    }
+
+
 def project(events):
     orders = {}
     for e in events:
@@ -176,6 +188,7 @@ def project(events):
             order = p["order"]
             orders[oid] = {
                 "id": oid,
+                "local_ticket": e.get("local_ticket", False),
                 "order": order,
                 "at": e["occurred_at"],
                 "number": order["pickup_number"],
@@ -198,6 +211,22 @@ def project(events):
         row["revision"] = e["entity_revision"]
         if kind == "payment_confirmed":
             row["payment"] = p
+            if row["order"]["payment_state"] == "pending_bank":
+                # Project actual receipts without changing the original order_placed event.
+                row["order"] = dict(
+                    row["order"],
+                    payment_state="confirmed",
+                    payment_method=p["movement"]["account"],
+                    received_minor=p["movement"]["amount_minor"],
+                )
+                if p["movement"]["account"] == "cash":
+                    row["resolution"] = resolution(
+                        e, "cash", p["tendered_minor"], p["change_minor"]
+                    )
+        elif kind == "transfer_voided":
+            row["resolution"] = resolution(e, "cancel")
+            row["cancelled"].update(row["items"])
+            row["kitchen_pending"].clear()
         elif kind == "kitchen_received":
             for key in p["item_ids"]:
                 row["items"][key] = "accepted"
@@ -207,6 +236,7 @@ def project(events):
                 row["kitchen_pending"].discard(p["item_id"])
                 if not row["kitchen_pending"] and e["device_id"] != events[0]["device_id"]:
                     row["kitchen_ready_seq"] = e["event_seq"]
+                    row["kitchen_ready_id"] = e["event_id"]
         elif kind == "order_handed_over":
             if row["remake_items"]:
                 row["remakes"][-1]["handed_at"] = e["occurred_at"]
@@ -237,6 +267,7 @@ def project(events):
             if pending := kitchen & row["remake_items"]:
                 row["kitchen_pending"].update(pending)
                 row["kitchen_ready_seq"] = None
+                row.pop("kitchen_ready_id", None)
             for key in p["item_ids"]:
                 row["items"][key] = "queued"
         elif kind == "remedy_completed":
@@ -371,14 +402,74 @@ def _quote(row, item_ids):
 
 
 def unchecked(db, events):
+    """Include deferred orders and receipts from older tablets awaiting verification."""
     checked = {r[0] for r in db.execute("SELECT payment_id FROM bank_checks")}
+    verified = {
+        e["entity_id"]
+        for e in events
+        if e["event_type"] == "transfer_voided"
+        or (
+            e["event_type"] == "payment_confirmed"
+            and (
+                e["payload"]["movement"]["account"] == "cash"
+                or e["payload"]["payment_id"] in checked
+            )
+        )
+    }
     return [
         e
         for e in events
-        if e["event_type"] == "payment_confirmed"
-        and e["payload"]["movement"]["account"] == "bank"
-        and e["payload"]["payment_id"] not in checked
+        if e["event_type"] == "order_placed"
+        and e["payload"]["order"]["payment_method"] == "bank"
+        and e["entity_id"] not in verified
     ]
+
+
+def require_payment(db, row):
+    if row["order"]["payment_method"] == "bank" and (
+        "payment" not in row
+        or not db.execute(
+            "SELECT 1 FROM bank_checks WHERE payment_id=?", (row["payment"]["payment_id"],)
+        ).fetchone()
+    ):
+        raise DomainError("BANK_PENDING")
+
+
+def validate_bank(customer, suffix, amount, expected):
+    if (
+        not isinstance(suffix, str)
+        or not re.fullmatch(r"[0-9]{4,5}", suffix)
+        or suffix != customer
+        or type(amount) is not int
+        or amount != expected
+    ):
+        raise DomainError("BANK_MISMATCH")
+
+
+def record_payment(emit, shift, order_id, total, *, cash=None, suffix=None):
+    bank = suffix is not None
+    emit(
+        "payment_confirmed",
+        {
+            "order_id": order_id,
+            "payment_id": uid(),
+            "movement": {
+                "account": "bank" if bank else "cash",
+                "direction": "in",
+                "amount_minor": total,
+                "custody_shift_id": shift,
+                "purpose": "sale",
+            },
+            "tendered_minor": cash,
+            "change_minor": None if bank else cash - total,
+            "bank_suffix": suffix,
+            "bank_observed_at": now() if bank else None,
+            "payment_state": "confirmed",
+        },
+        entity=order_id,
+        cash=0 if bank else total,
+        bank=total if bank else 0,
+    )
 
 
 class OrderActions:
@@ -406,6 +497,12 @@ class OrderActions:
             )
             if action == "kitchen_fallback" and not reason:
                 raise DomainError("FALLBACK_REASON_REQUIRED")
+            if (
+                action == "kitchen_fallback"
+                and self.kitchen
+                and self.kitchen.status(db) == "online"
+            ):
+                raise DomainError("KITCHEN_ONLINE")
             route = "cashier_drink" if action == "complete_drinks" else "kitchen"
             if action in ("complete_drinks", "kitchen_fallback") and not cashier:
                 raise DomainError("OWNER_REQUIRED")
@@ -490,6 +587,7 @@ class OrderActions:
             row = _get(history, order_id, revision)
             if row["status"] != "ready" or row["refund"] or row["remedy"]:
                 raise DomainError("ORDER_NOT_READY")
+            require_payment(db, row)
             emit(
                 "order_handed_over",
                 {"order_id": order_id, "order_revision": row["revision"], "checked": True},
@@ -508,6 +606,7 @@ class OrderActions:
                 or reason.partition(" · ")[0] not in ("漏做", "製作錯誤", "其他")
             ):
                 raise DomainError("ORDER_UNAVAILABLE")
+            require_payment(db, row)
             selected = set(item_ids)
             if (
                 not selected
@@ -563,10 +662,11 @@ class OrderActions:
             ).fetchone()
             if not shift:
                 raise DomainError("SHIFT_NOT_OPEN")
-            history = read_events(db, shift["first_seq"] - 1)
+            history = transfers.history(db, shift)
             if any(e["event_type"] == "cash_counted" for e in history):
                 raise DomainError("COUNT_LOCKED")
             row, _ = _refund_target(db, history, order_id, revision, original_shift_id)
+            require_payment(db, row)
             return _quote(row, item_ids)
 
     def approve_refund(
@@ -583,6 +683,7 @@ class OrderActions:
     ):
         def run(db, history, emit, actor, date):
             row, sale = _refund_target(db, history, order_id, revision, original_shift_id)
+            require_payment(db, row)
             calc = _quote(row, item_ids)
             if not reason.strip() or amount_minor != calc["refund_minor"]:
                 raise DomainError("REFUND_MISMATCH")
@@ -654,36 +755,83 @@ class OrderActions:
 
         return self._run(command_id, "deliver_refund", [order_id, refund_id], run)
 
-    def check_bank(self, order_id, suffix, amount_minor):
-        with connection(self.path, write=True) as db:
-            actor = current(db, self.token)
-            if actor["username"] != "owner":
-                raise DomainError("OWNER_REQUIRED")
-            shift = db.execute(
-                "SELECT * FROM shifts WHERE id=? AND last_seq IS NULL AND cashier_id=?",
-                (self.id, self.device),
-            ).fetchone()
-            if not shift:
-                raise DomainError("SHIFT_NOT_OPEN")
-            history = read_events(db, shift["first_seq"] - 1)
-            event = next(
-                (
+    def resolve_transfer(
+        self, command_id, order_id, revision, action, reason, password, tendered_minor=None
+    ):
+        reason = reason.strip()
+
+        def run(db, history, emit, actor, date):
+            row = _get(history, order_id, revision)
+            order = row["order"]
+            if (
+                order["payment_state"] != "pending_bank"
+                or row.get("resolution")
+                or not transfers.staged(db, order_id)
+                or row["refund"]
+                or row["remedy"]
+                or row["handed"]
+                or row["cancelled"]
+            ):
+                raise DomainError("BANK_ALREADY_RESOLVED")
+            if not reason:
+                raise DomainError("BANK_REASON_REQUIRED")
+            total = order["due_minor"]
+            if action == "cash":
+                if (
+                    type(tendered_minor) is not int
+                    or tendered_minor % 100
+                    or tendered_minor < total
+                ):
+                    raise DomainError("INSUFFICIENT_CASH")
+                record_payment(emit, self.id, order_id, total, cash=tendered_minor)
+            elif action == "cancel" and tendered_minor is None:
+                emit(
+                    "transfer_voided",
+                    {"order_id": order_id, "cancelled": True},
+                    entity=order_id,
+                    revenue=-total,
+                )
+            else:
+                raise DomainError("INVALID_INPUT")
+
+        return self._run(
+            command_id,
+            "resolve_transfer",
+            [order_id, revision, action, reason, tendered_minor],
+            run,
+            confirmation=SensitiveAction.TRANSFER,
+            password=password,
+            review_reason=reason,
+        )
+
+    def check_bank(self, order_id, suffix, amount_minor, *, customer_suffix=None):
+        def run(db, history, emit, actor, date):
+            row = _get(history, order_id)
+            if row["order"]["payment_method"] != "bank":
+                raise DomainError("BANK_MISMATCH")
+            if row.get("resolution"):
+                raise DomainError("BANK_ALREADY_RESOLVED")
+            paid = row.get("payment")
+            if paid:
+                # Old receipts have an immutable original suffix. Repeated checks never
+                # create a second receipt, even after an acknowledgment was lost.
+                if customer_suffix is not None and customer_suffix != suffix:
+                    raise DomainError("BANK_MISMATCH")
+                validate_bank(
+                    paid["bank_suffix"], suffix, amount_minor, paid["movement"]["amount_minor"]
+                )
+                event = next(
                     e
                     for e in history
-                    if e["event_type"] == "payment_confirmed" and e["entity_id"] == order_id
-                ),
-                None,
-            )
-            if (
-                not event
-                or event["payload"]["movement"]["account"] != "bank"
-                or event["payload"]["bank_suffix"] != suffix
-                or event["payload"]["movement"]["amount_minor"] != amount_minor
-            ):
-                raise DomainError("BANK_MISMATCH")
+                    if e["entity_id"] == order_id and e["event_type"] == "payment_confirmed"
+                )
+                db.execute(
+                    "INSERT INTO bank_checks VALUES (?,?,?,?) ON CONFLICT(payment_id) DO NOTHING",
+                    (paid["payment_id"], event["event_id"], actor, now()),
+                )
+                return
+            validate_bank(customer_suffix, suffix, amount_minor, row["order"]["due_minor"])
+            record_payment(emit, self.id, order_id, amount_minor, suffix=suffix)
 
-            db.execute(
-                "INSERT INTO bank_checks VALUES (?,?,?,?) ON CONFLICT(payment_id) DO NOTHING",
-                (event["payload"]["payment_id"], event["event_id"], actor["id"], now()),
-            )
-            return {"checked": True}
+        self._run(uid(), "check_bank", [order_id, suffix, amount_minor, customer_suffix], run)
+        return {"checked": True}

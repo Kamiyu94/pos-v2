@@ -2,13 +2,12 @@
 
 from collections import Counter
 
-from . import archive, realtime
+from . import archive, realtime, transfers
 from .catalog import SaleMenus
 from .contracts import DomainError
 from .db import connection
-from .ledger import read_events
 from .orders import prior_orders, project, refund_label, unchecked
-from .shifts import bank_balance
+from .shifts import bank_balance, drawer, exchanges
 
 
 def _count_audit(events, users):
@@ -48,7 +47,7 @@ def _approval(event, users):
 
 
 def _shift(db, shift, number, closing, users):
-    events = read_events(db, shift["first_seq"] - 1, shift["last_seq"])
+    events = transfers.history(db, shift)
     orders = project(events)
     unchecked_ids = {e["entity_id"] for e in unchecked(db, events)}
     counts, checks = _count_audit(events, users)
@@ -60,6 +59,9 @@ def _shift(db, shift, number, closing, users):
     # Keep the expected drawer balance hidden until the first count is committed.
     if counts:
         row["opening_minor"] = events[0]["payload"]["count"]["total_minor"]
+        row["exchanges"] = exchanges(db, shift["id"])
+        if closing:
+            row["available"] = drawer(counts[-1], row["exchanges"])[0]
     row.update(
         number=number,
         opened_at=events[0]["occurred_at"],
@@ -68,6 +70,7 @@ def _shift(db, shift, number, closing, users):
         checks=checks,
     )
     row["transfers"] = []
+    row["resolutions"] = []
     stats = Counter(
         dict.fromkeys(("sales", "valid", "cash", "bank", "refund", "pending", "revenue"), 0)
     )
@@ -82,6 +85,12 @@ def _shift(db, shift, number, closing, users):
             stats["cross_refund"] += e["payload"]["calculation"]["refund_minor"]
     for order in orders.values():
         sale = order["order"]
+        if resolution := order.get("resolution"):
+            row["resolutions"].append(
+                dict(resolution, number=order["number"], amount=sale["due_minor"])
+            )
+            if resolution["action"] == "cancel":
+                continue
         stats["received"] += sale["received_minor"]
         stats["sales"] += 1
         pending = order["refund"]["calculation"]["refund_minor"] if order["refund"] else 0
@@ -89,8 +98,8 @@ def _shift(db, shift, number, closing, users):
             row["transfers"].append(
                 {
                     "number": order["number"],
-                    "suffix": order["payment"]["bank_suffix"],
-                    "amount": sale["received_minor"],
+                    "suffix": order.get("payment", {}).get("bank_suffix"),
+                    "amount": sale["due_minor"],
                     "refund": order["delivered"],
                     "pending": pending,
                     "checked": order["id"] not in unchecked_ids,

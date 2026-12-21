@@ -31,6 +31,15 @@ def _connect(path: Path):
     return db
 
 
+def prepare_cash_exchanges(db):
+    # Drawer denomination changes are local custody records, not ERP movements.
+    db.execute("""CREATE TABLE IF NOT EXISTS cash_exchanges (
+        seq INTEGER PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, request_hash TEXT NOT NULL,
+        shift_id TEXT NOT NULL REFERENCES shifts(id), details TEXT NOT NULL CHECK(json_valid(details))
+    ) STRICT""")
+    db.execute("CREATE INDEX IF NOT EXISTS drawer_history ON cash_exchanges(shift_id,seq)")
+
+
 def prepare_menu_visibility(db):
     # Existing add-on versions remain available for previously collected offline orders.
     if not any(c["name"] == "sku_ids" for c in db.execute("PRAGMA table_info(addons)")):
@@ -48,6 +57,10 @@ def prepare_menu_visibility(db):
         sku_id TEXT PRIMARY KEY, change_seq INTEGER NOT NULL REFERENCES menu_changes(seq)
     ) STRICT""")
 
+    db.execute("""CREATE TABLE IF NOT EXISTS menu_orders (
+        seq INTEGER PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES users(id),
+        changed_at TEXT NOT NULL, layout TEXT CHECK(layout IS NULL OR json_valid(layout))
+    ) STRICT""")
     prepare_ingredient_policies(db)
 
 
@@ -108,6 +121,7 @@ def prepare_ingredient_policies(db):
 
 
 def initialize(path: Path, store_id: str, owner_password: str, worker_password: str):
+    from . import transfers
     from .auth import hash_password
 
     if not re.fullmatch(r"[A-Z0-9_-]{1,32}", store_id):
@@ -128,6 +142,8 @@ def initialize(path: Path, store_id: str, owner_password: str, worker_password: 
         ddl = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
         db.executescript("BEGIN IMMEDIATE;\n" + ddl)
         prepare_menu_visibility(db)
+        prepare_cash_exchanges(db)
+        transfers.prepare(db)
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.execute(f"PRAGMA user_version={VERSION}")
         db.execute("INSERT INTO store VALUES (1,?,?,'test')", (store_id, uid()))
